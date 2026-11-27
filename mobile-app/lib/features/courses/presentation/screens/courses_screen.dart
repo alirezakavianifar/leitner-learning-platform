@@ -16,8 +16,9 @@ import 'package:mobile_app/features/courses/presentation/widgets/package_card.da
 import 'package:mobile_app/features/courses/presentation/widgets/package_details_modal.dart';
 import 'package:mobile_app/features/flashcards/presentation/screens/flashcard_study_screen.dart';
 import 'package:mobile_app/core/error/error_formatter.dart';
-import 'package:mobile_app/core/utils/search_helper.dart';
 import 'package:mobile_app/core/widgets/cached_app_image.dart';
+import 'package:mobile_app/features/courses/presentation/utils/course_search_matcher.dart';
+import 'package:mobile_app/features/courses/presentation/widgets/course_purchase_helper.dart';
 
 class CoursesScreen extends StatefulWidget {
   final ValueNotifier<int>? tabNotifier;
@@ -421,7 +422,7 @@ class _CoursesScreenState extends State<CoursesScreen> with WidgetsBindingObserv
     final loc = AppLocalizations.of(context);
     final hint = _selectedTab == 0
         ? loc.translate('search_courses_catalog_hint')
-        : loc.translate('search_courses_hint');
+        : loc.translate('search_my_courses_hint');
 
     return Padding(
       padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 4.0, bottom: 6.0),
@@ -601,41 +602,45 @@ class _CoursesScreenState extends State<CoursesScreen> with WidgetsBindingObserv
                   );
                 }
 
-                var sortedCourses = _sortCourses(courses);
-                if (_selectedTab == 1) {
-                  sortedCourses = sortedCourses
-                      .where((c) => (c.isPurchased && c.isDownloaded) || (kIsWeb && c.isPurchased))
-                      .toList();
-                } else {
-                  // In Catalog tab (_selectedTab == 0), hide bundle-only courses unless already purchased
-                  sortedCourses = sortedCourses
-                      .where((c) => !c.isBundleOnly || c.isPurchased)
-                      .toList();
-                }
+                final allCatalogCourses = _sortCourses(courses)
+                    .where((c) => !c.isBundleOnly || c.isPurchased)
+                    .toList();
+                final downloadedOnlyCourses = _sortCourses(courses)
+                    .where((c) => (c.isPurchased && c.isDownloaded) || (kIsWeb && c.isPurchased))
+                    .toList();
+                final parentPackageMap = CourseSearchMatcher.buildParentPackageMap(packages);
+
+                var sortedCourses = _selectedTab == 1 ? downloadedOnlyCourses : allCatalogCourses;
 
                 // Filter courses by search query if user is searching
                 if (_searchQuery.isNotEmpty) {
-                  sortedCourses = sortedCourses.where((c) {
-                    final titleMatch = SearchHelper.fuzzyMatch(c.title, _searchQuery);
-                    final descMatch = c.description != null &&
-                        SearchHelper.fuzzyMatch(c.description!, _searchQuery);
-                    return titleMatch || descMatch;
-                  }).toList();
+                  sortedCourses = sortedCourses
+                      .where((c) => CourseSearchMatcher.matchesCourse(c, _searchQuery, loc: loc))
+                      .toList();
                 }
 
                 // Filter packages by search query if user is searching
                 var filteredPackages = packages;
                 if (_searchQuery.isNotEmpty) {
-                  filteredPackages = filteredPackages.where((pkg) {
-                    final titleMatch = SearchHelper.fuzzyMatch(pkg.title, _searchQuery);
-                    final descMatch = pkg.description != null &&
-                        SearchHelper.fuzzyMatch(pkg.description!, _searchQuery);
-                    final courseMatch = pkg.courses.any((c) =>
-                        SearchHelper.fuzzyMatch(c.title, _searchQuery) ||
-                        (c.description != null && SearchHelper.fuzzyMatch(c.description!, _searchQuery)));
-                    return titleMatch || descMatch || courseMatch;
-                  }).toList();
+                  filteredPackages = filteredPackages
+                      .where((pkg) => CourseSearchMatcher.matchesPackage(pkg, _searchQuery, loc: loc))
+                      .toList();
                 }
+
+                // When searching inside My Courses tab, also surface matching catalog courses & packages
+                // not already in My Courses so searching works across all available courses from any tab.
+                final displayedIds = sortedCourses.map((c) => c.id).toSet();
+                final List<Course> catalogOverflowCourses = (_selectedTab == 1 && _searchQuery.isNotEmpty)
+                    ? allCatalogCourses
+                        .where((c) =>
+                            !displayedIds.contains(c.id) &&
+                            CourseSearchMatcher.matchesCourse(c, _searchQuery, loc: loc))
+                        .toList()
+                    : const [];
+                final List<CoursePackage> catalogOverflowPackages =
+                    (_selectedTab == 1 && _searchQuery.isNotEmpty) ? filteredPackages : const [];
+                final bool hasCatalogOverflow =
+                    catalogOverflowCourses.isNotEmpty || catalogOverflowPackages.isNotEmpty;
 
                 final shouldShowPackages = _selectedTab == 0 &&
                     (_catalogFilterIndex == 0 || _catalogFilterIndex == 2) &&
@@ -714,7 +719,7 @@ class _CoursesScreenState extends State<CoursesScreen> with WidgetsBindingObserv
                       ],
 
                       // Course List Section
-                      if (displayedCourses.isEmpty && (!shouldShowPackages || filteredPackages.isEmpty))
+                      if (displayedCourses.isEmpty && (!shouldShowPackages || filteredPackages.isEmpty) && !hasCatalogOverflow)
                         SliverFillRemaining(
                           child: Center(
                             child: Text(
@@ -727,37 +732,131 @@ class _CoursesScreenState extends State<CoursesScreen> with WidgetsBindingObserv
                             ),
                           ),
                         )
-                      else if (shouldShowCourses && displayedCourses.isNotEmpty)
-                        SliverPadding(
-                          padding: const EdgeInsets.only(left: 16, right: 16, top: 2, bottom: 64),
-                          sliver: SliverList(
-                            delegate: SliverChildBuilderDelegate(
-                              (context, index) {
-                                final course = displayedCourses[index];
-                                final isDownloading = downloadingCourseId == course.id;
-
-                                // Check if this course belongs to any active package
-                                CoursePackage? parentPackage;
-                                try {
-                                  parentPackage = packages.firstWhere(
-                                    (pkg) => pkg.courses.any((c) => c.id == course.id),
-                                  );
-                                } catch (_) {
-                                  parentPackage = null;
-                                }
-
-                                return _buildCourseCard(
-                                  course,
-                                  isDownloading,
-                                  downloadProgress,
-                                  downloadStage,
-                                  parentPackage,
-                                );
-                              },
-                              childCount: displayedCourses.length,
+                      else ...[
+                        if (_selectedTab == 1 && _searchQuery.isNotEmpty && displayedCourses.isEmpty && hasCatalogOverflow)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surface.withOpacity(0.7),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AppColors.border),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.info_outline, size: 18, color: AppColors.textSecondary),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        loc.translate('no_my_courses_matched'),
+                                        style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                        if (shouldShowCourses && displayedCourses.isNotEmpty)
+                          SliverPadding(
+                            padding: EdgeInsets.only(
+                              left: 16,
+                              right: 16,
+                              top: 2,
+                              bottom: hasCatalogOverflow ? 8 : 64,
+                            ),
+                            sliver: SliverList(
+                              delegate: SliverChildBuilderDelegate(
+                                (context, index) {
+                                  final course = displayedCourses[index];
+                                  final isDownloading = downloadingCourseId == course.id;
+                                  return _buildCourseCard(
+                                    course,
+                                    isDownloading,
+                                    downloadProgress,
+                                    downloadStage,
+                                    parentPackageMap[course.id],
+                                  );
+                                },
+                                childCount: displayedCourses.length,
+                              ),
+                            ),
+                          ),
+                        if (hasCatalogOverflow) ...[
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    loc.translate('more_results_in_catalog'),
+                                    style: TextStyle(
+                                      color: AppColors.primary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  GestureDetector(
+                                    onTap: () => setState(() => _selectedTab = 0),
+                                    child: Text(
+                                      loc.translate('search_in_all_catalog_cta'),
+                                      style: TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 11.5,
+                                        decoration: TextDecoration.underline,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (catalogOverflowPackages.isNotEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) {
+                                    final pkg = catalogOverflowPackages[index];
+                                    return PackageCard(
+                                      package: pkg,
+                                      onTap: () => PackageDetailsModal.show(
+                                        context,
+                                        package: pkg,
+                                        onPurchase: () => _purchasePackage(pkg),
+                                      ),
+                                      onPurchase: () => _purchasePackage(pkg),
+                                    );
+                                  },
+                                  childCount: catalogOverflowPackages.length,
+                                ),
+                              ),
+                            ),
+                          if (catalogOverflowCourses.isNotEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.only(left: 16, right: 16, top: 2, bottom: 64),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) {
+                                    final course = catalogOverflowCourses[index];
+                                    final isDownloading = downloadingCourseId == course.id;
+                                    return _buildCourseCard(
+                                      course,
+                                      isDownloading,
+                                      downloadProgress,
+                                      downloadStage,
+                                      parentPackageMap[course.id],
+                                    );
+                                  },
+                                  childCount: catalogOverflowCourses.length,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ],
                     ],
                   ),
                 );
@@ -769,361 +868,28 @@ class _CoursesScreenState extends State<CoursesScreen> with WidgetsBindingObserv
     );
   }
 
-  void _purchasePackage(CoursePackage package) async {
-    final config = sl<AppConfig>();
-    final loc = AppLocalizations.of(context);
-
-    if (config.isStore) {
-      showDialog(
-        context: context,
-        builder: (context) {
-          return AlertDialog(
-            backgroundColor: AppColors.surface,
-            title: Text(
-              loc.translate('bundle_badge'),
-              style: TextStyle(color: AppColors.textPrimary),
-            ),
-            content: Text(
-              loc.translate('iap_not_supported_desc'),
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(loc.cancel, style: TextStyle(color: AppColors.textSecondary)),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
-                onPressed: () => Navigator.pop(context),
-                child: Text(loc.translate('visit_website')),
-              ),
-            ],
-          );
-        },
-      );
-      return;
-    }
-
-    // Direct native in-app billing flow for active flavor (Direct ZarinPal, Bazaar, Myket, or Google Play)
-    final provider = sl<PaymentProvider>();
-    _processPackagePurchase(package, provider);
-  }
-
-  void _processPackagePurchase(CoursePackage package, PaymentProvider provider) async {
-    final loc = AppLocalizations.of(context);
-
-    showDialog(
-      context: context,
-      useRootNavigator: true,
-      barrierDismissible: false,
-      builder: (context) => Center(
-        child: CircularProgressIndicator(color: AppColors.primary),
-      ),
+  void _purchasePackage(CoursePackage package) {
+    CoursePurchaseHelper.purchasePackage(
+      context,
+      package,
+      onSuccess: () {
+        if (mounted) {
+          context.read<CoursesBloc>().add(LoadCoursesEvent());
+        }
+      },
     );
-
-    final success = await provider.purchasePackage(package.id, sku: package.bazaarSku);
-    if (mounted) {
-      Navigator.of(context, rootNavigator: true).pop(); // Close loading dialog safely
-    }
-
-    if (!mounted) return;
-
-    if (provider is DirectPaymentProvider) {
-      if (success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('redirecting_to_gateway')),
-            backgroundColor: AppColors.primary,
-          ),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('purchase_failed')),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    } else if (provider is BazaarPaymentProvider) {
-      if (success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('bundle_unlocked_success').replaceAll('{title}', package.title)),
-            backgroundColor: AppColors.courseDownloaded,
-          ),
-        );
-        // Reload courses to reflect newly unlocked courses in both Catalog and My Courses
-        context.read<CoursesBloc>().add(LoadCoursesEvent());
-      } else if (provider.lastPurchaseWasCancelled) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('payment_cancelled')),
-            backgroundColor: Colors.orange.shade700,
-          ),
-        );
-      } else if (provider.lastErrorWasBazaarNotInstalled) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            backgroundColor: AppColors.surface,
-            title: Text(loc.translate('bazaar_not_installed'), style: TextStyle(color: AppColors.textPrimary)),
-            content: Text(loc.translate('bazaar_not_installed_desc'), style: TextStyle(color: AppColors.textSecondary)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(loc.cancel, style: TextStyle(color: AppColors.textSecondary)),
-              ),
-            ],
-          ),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('purchase_failed')),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    } else if (provider is MyketPaymentProvider) {
-      if (success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('bundle_unlocked_success').replaceAll('{title}', package.title)),
-            backgroundColor: AppColors.courseDownloaded,
-          ),
-        );
-        // Reload courses to reflect newly unlocked courses in both Catalog and My Courses
-        context.read<CoursesBloc>().add(LoadCoursesEvent());
-      } else if (provider.lastPurchaseWasCancelled) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('payment_cancelled')),
-            backgroundColor: Colors.orange.shade700,
-          ),
-        );
-      } else if (provider.lastErrorWasMyketNotInstalled) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            backgroundColor: AppColors.surface,
-            title: Text(loc.translate('myket_not_installed'), style: TextStyle(color: AppColors.textPrimary)),
-            content: Text(loc.translate('myket_not_installed_desc'), style: TextStyle(color: AppColors.textSecondary)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(loc.cancel, style: TextStyle(color: AppColors.textSecondary)),
-              ),
-            ],
-          ),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('purchase_failed')),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    } else {
-      if (success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('bundle_unlocked_success').replaceAll('{title}', package.title)),
-            backgroundColor: AppColors.courseDownloaded,
-          ),
-        );
-        // Reload courses to reflect newly unlocked courses in both Catalog and My Courses
-        context.read<CoursesBloc>().add(LoadCoursesEvent());
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('purchase_failed')),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    }
   }
 
-  void _purchaseCourse(Course course) async {
-    final config = sl<AppConfig>();
-    final loc = AppLocalizations.of(context);
-
-    if (config.isStore) {
-      // Generic non-IAP Store Version: show descriptive dialog directing to website
-      showDialog(
-        context: context,
-        builder: (context) {
-          return AlertDialog(
-            backgroundColor: AppColors.surface,
-            title: Text(
-              loc.translate('purchase_course_title'),
-              style: TextStyle(color: AppColors.textPrimary),
-            ),
-            content: Text(
-              loc.translate('iap_not_supported_desc'),
-              style: TextStyle(color: AppColors.textSecondary),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(loc.cancel, style: TextStyle(color: AppColors.textSecondary)),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
-                onPressed: () {
-                  Navigator.pop(context);
-                },
-                child: Text(loc.translate('visit_website')),
-              ),
-            ],
-          );
-        },
-      );
-      return;
-    }
-
-    // Direct native in-app billing flow for active flavor (Bazaar, Myket, Google Play, or Direct)
-    final provider = sl<PaymentProvider>();
-    _processPurchase(course, provider);
-  }
-
-  void _processPurchase(Course course, PaymentProvider provider) async {
-    final loc = AppLocalizations.of(context);
-    
-    // Show progress loading
-    showDialog(
-      context: context,
-      useRootNavigator: true,
-      barrierDismissible: false,
-      builder: (context) => Center(
-        child: CircularProgressIndicator(color: AppColors.primary),
-      ),
+  void _purchaseCourse(Course course) {
+    CoursePurchaseHelper.purchaseCourse(
+      context,
+      course,
+      onSuccess: () {
+        if (mounted) {
+          context.read<CoursesBloc>().add(LoadCoursesEvent());
+        }
+      },
     );
-
-    final success = await provider.purchaseCourse(course.id, sku: course.bazaarSku);
-    
-    if (mounted) {
-      Navigator.of(context, rootNavigator: true).pop(); // Close loading dialog safely
-    }
-
-    if (!mounted) return;
-
-    if (provider is DirectPaymentProvider) {
-      if (success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('redirecting_to_gateway')),
-            backgroundColor: AppColors.primary,
-          ),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('purchase_failed')),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    } else if (provider is BazaarPaymentProvider) {
-      if (success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('course_unlocked_success').replaceAll('{title}', course.title)),
-            backgroundColor: AppColors.courseDownloaded,
-          ),
-        );
-        // Reload courses to update purchased status
-        context.read<CoursesBloc>().add(LoadCoursesEvent());
-      } else if (provider.lastPurchaseWasCancelled) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('payment_cancelled')),
-            backgroundColor: Colors.orange.shade700,
-          ),
-        );
-      } else if (provider.lastErrorWasBazaarNotInstalled) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            backgroundColor: AppColors.surface,
-            title: Text(loc.translate('bazaar_not_installed'), style: TextStyle(color: AppColors.textPrimary)),
-            content: Text(loc.translate('bazaar_not_installed_desc'), style: TextStyle(color: AppColors.textSecondary)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(loc.cancel, style: TextStyle(color: AppColors.textSecondary)),
-              ),
-            ],
-          ),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('purchase_failed')),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    } else if (provider is MyketPaymentProvider) {
-      if (success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('course_unlocked_success').replaceAll('{title}', course.title)),
-            backgroundColor: AppColors.courseDownloaded,
-          ),
-        );
-        // Reload courses to update purchased status
-        context.read<CoursesBloc>().add(LoadCoursesEvent());
-      } else if (provider.lastPurchaseWasCancelled) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('payment_cancelled')),
-            backgroundColor: Colors.orange.shade700,
-          ),
-        );
-      } else if (provider.lastErrorWasMyketNotInstalled) {
-        showDialog(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            backgroundColor: AppColors.surface,
-            title: Text(loc.translate('myket_not_installed'), style: TextStyle(color: AppColors.textPrimary)),
-            content: Text(loc.translate('myket_not_installed_desc'), style: TextStyle(color: AppColors.textSecondary)),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(loc.cancel, style: TextStyle(color: AppColors.textSecondary)),
-              ),
-            ],
-          ),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('purchase_failed')),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    } else {
-      if (success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('course_unlocked_success').replaceAll('{title}', course.title)),
-            backgroundColor: AppColors.courseDownloaded,
-          ),
-        );
-        // Reload courses to update purchased status
-        context.read<CoursesBloc>().add(LoadCoursesEvent());
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(loc.translate('purchase_failed')),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    }
   }
 
   Widget _buildCourseCard(
@@ -1962,14 +1728,6 @@ class _CoursesScreenState extends State<CoursesScreen> with WidgetsBindingObserv
     );
   }
 
-  String _formatPrice(double price, BuildContext context) {
-    if (price == 0) {
-      return AppLocalizations.of(context).free;
-    }
-    final formattedNumber = price.toStringAsFixed(0).replaceAllMapped(
-          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-          (Match m) => '${m[1]},',
-        );
-    return '$formattedNumber ${AppLocalizations.of(context).toman}';
-  }
+  String _formatPrice(double price, BuildContext context) =>
+      CoursePurchaseHelper.formatPrice(price, context);
 }

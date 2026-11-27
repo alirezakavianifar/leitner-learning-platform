@@ -12,6 +12,7 @@ import 'package:mobile_app/features/courses/data/models/course_model.dart';
 import 'package:mobile_app/features/courses/data/models/course_package_model.dart';
 import 'package:mobile_app/features/courses/domain/entities/course.dart';
 import 'package:mobile_app/features/courses/domain/entities/course_package.dart';
+import 'package:mobile_app/features/courses/domain/entities/remote_card_search_result.dart';
 import 'package:mobile_app/core/event_bus/event_bus.dart';
 import 'package:mobile_app/core/event_bus/domain_events.dart';
 import 'package:mobile_app/features/courses/domain/repositories/courses_repository.dart';
@@ -121,17 +122,29 @@ class CoursesRepositoryImpl implements CoursesRepository {
         ));
       }
 
+      final packageChildCourses = <CourseModel>[];
+      if (remotePackages != null) {
+        for (final pkg in remotePackages) {
+          for (final child in pkg.courses) {
+            if (child is CourseModel) {
+              packageChildCourses.add(child);
+            }
+          }
+        }
+      }
+
       // 2. Cache locally asynchronously
       try {
-        await localDataSource.cacheCourses(remoteCourses);
+        await localDataSource.cacheCourses(remoteCourses, packageCourses: packageChildCourses);
         if (remotePackages != null && remotePackages.isNotEmpty) {
           await localDataSource.cachePackages(remotePackages);
         }
       } catch (_) {}
 
       try {
-        final cachedCourses = await localDataSource.getCachedCourses();
-        final cachedPackages = await localDataSource.getCachedPackages(cachedCourses);
+        final allCachedCourses = await localDataSource.getCachedCourses(includeBundleOnly: true);
+        final cachedCourses = allCachedCourses.where((c) => !c.isBundleOnly || c.isPurchased).toList();
+        final cachedPackages = await localDataSource.getCachedPackages(allCachedCourses);
         return Right((
           cachedCourses.isNotEmpty ? cachedCourses : remoteCourses,
           cachedPackages.isNotEmpty ? cachedPackages : (remotePackages ?? []),
@@ -146,8 +159,9 @@ class CoursesRepositoryImpl implements CoursesRepository {
         return Left(NetworkFailure('Failed to load catalog from server.'));
       }
       try {
-        final cachedCourses = await localDataSource.getCachedCourses();
-        final cachedPackages = await localDataSource.getCachedPackages(cachedCourses);
+        final allCachedCourses = await localDataSource.getCachedCourses(includeBundleOnly: true);
+        final cachedCourses = allCachedCourses.where((c) => !c.isBundleOnly || c.isPurchased).toList();
+        final cachedPackages = await localDataSource.getCachedPackages(allCachedCourses);
 
         if (cachedCourses.isNotEmpty || cachedPackages.isNotEmpty) {
           return Right((cachedCourses, cachedPackages, true));
@@ -156,6 +170,24 @@ class CoursesRepositoryImpl implements CoursesRepository {
       } catch (cacheErr) {
         return Left(CacheFailure('Failed to load offline catalog: ${cacheErr.toString()}'));
       }
+    }
+  }
+
+  @override
+  Future<Either<Failure, RemoteCardSearchResult>> searchCardsRemote(
+    String query, {
+    String? courseId,
+    int limit = 50,
+  }) async {
+    try {
+      final result = await remoteDataSource.searchCardsRemote(
+        query,
+        courseId: courseId,
+        limit: limit,
+      );
+      return Right(result);
+    } catch (e) {
+      return Left(NetworkFailure('Failed to search cards remotely: ${e.toString()}'));
     }
   }
 

@@ -2,11 +2,13 @@ import 'package:dio/dio.dart';
 import 'package:mobile_app/core/network/dio_client.dart';
 import 'package:mobile_app/features/courses/data/models/course_model.dart';
 import 'package:mobile_app/features/courses/data/models/course_package_model.dart';
+import 'package:mobile_app/features/courses/domain/entities/remote_card_search_result.dart';
 
 abstract class CoursesRemoteDataSource {
   Future<List<CourseModel>> getCourses();
   Future<List<CoursePackageModel>> getPackages();
   Future<Map<String, dynamic>> getDownloadToken(String courseId);
+  Future<RemoteCardSearchResult> searchCardsRemote(String query, {String? courseId, int limit = 50});
 }
 
 class CoursesRemoteDataSourceImpl implements CoursesRemoteDataSource {
@@ -58,6 +60,26 @@ class CoursesRemoteDataSourceImpl implements CoursesRemoteDataSource {
         response: response,
       );
     }
+  }
+
+  @override
+  Future<RemoteCardSearchResult> searchCardsRemote(
+    String query, {
+    String? courseId,
+    int limit = 50,
+  }) async {
+    final response = await dioClient.dio.get(
+      '/courses/search-cards',
+      queryParameters: {
+        'q': query,
+        if (courseId != null && courseId.isNotEmpty) 'courseId': courseId,
+        'limit': limit,
+      },
+    );
+    if (response.statusCode == 200 && response.data is Map<String, dynamic>) {
+      return RemoteCardSearchResult.fromJson(response.data as Map<String, dynamic>);
+    }
+    return const RemoteCardSearchResult();
   }
 }
 

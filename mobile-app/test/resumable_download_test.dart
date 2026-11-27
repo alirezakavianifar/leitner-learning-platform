@@ -11,6 +11,7 @@ import 'package:mobile_app/features/courses/data/datasources/courses_remote_data
 import 'package:mobile_app/features/courses/data/models/course_model.dart';
 import 'package:mobile_app/features/courses/data/models/course_package_model.dart';
 import 'package:mobile_app/features/courses/data/repositories/courses_repository_impl.dart';
+import 'package:mobile_app/features/courses/domain/entities/remote_card_search_result.dart';
 
 class MockRemoteDataSource implements CoursesRemoteDataSource {
   String downloadUrl = 'http://localhost:5217/courses/test-course.zip';
@@ -32,6 +33,14 @@ class MockRemoteDataSource implements CoursesRemoteDataSource {
 
   @override
   Future<List<CoursePackageModel>> getPackages() async => [];
+
+  @override
+  Future<RemoteCardSearchResult> searchCardsRemote(
+    String query, {
+    String? courseId,
+    int limit = 50,
+  }) async =>
+      const RemoteCardSearchResult();
 }
 
 class MockLocalDataSource implements CoursesLocalDataSource {
@@ -56,10 +65,10 @@ class MockLocalDataSource implements CoursesLocalDataSource {
   }
 
   @override
-  Future<void> cacheCourses(List<CourseModel> courses) async {}
+  Future<void> cacheCourses(List<CourseModel> courses, {List<CourseModel> packageCourses = const []}) async {}
 
   @override
-  Future<List<CourseModel>> getCachedCourses() async => [];
+  Future<List<CourseModel>> getCachedCourses({bool includeBundleOnly = false}) async => [];
 
   @override
   Future<void> cachePackages(List<CoursePackageModel> packages) async {}

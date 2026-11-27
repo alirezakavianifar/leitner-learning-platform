@@ -38,11 +38,11 @@ namespace LeitnerPlatform.API.Controllers.v1
             return Guid.Empty;
         }
 
-        [AllowAnonymous]
-        [HttpGet]
-        public async Task<IActionResult> GetCourses([FromQuery] string? platform = null)
+        private async Task<(List<Course> Courses, List<Guid> CompletedPurchases)> GetVisibleCatalogCoursesAsync(
+            Guid userId,
+            string? platform,
+            bool includePublishedPackageBundleCourses = false)
         {
-            var userId = GetUserId();
             var completedPurchases = new List<Guid>();
 
             if (userId != Guid.Empty)
@@ -56,11 +56,8 @@ namespace LeitnerPlatform.API.Controllers.v1
                     .ToListAsync();
             }
 
-            var targetPlatform = platform?.Trim().ToLower();
-            if (string.IsNullOrEmpty(targetPlatform) && Request.Headers.TryGetValue("X-App-Platform", out var headerPlatform))
-            {
-                targetPlatform = headerPlatform.ToString().Trim().ToLower();
-            }
+            var targetPlatform = ResolveTargetPlatform(platform);
+            var clientBuildNumber = ResolveClientBuildNumber();
 
             // Catalog = published, non-archived, non-bundle-only courses (visible to everyone),
             // plus any course this user has purchased even if it has since been archived/unpublished/bundle-only.
@@ -70,22 +67,89 @@ namespace LeitnerPlatform.API.Controllers.v1
                 .OrderBy(c => c.Title)
                 .ToListAsync();
 
-            // Filter courses by platform if platform targeting was specified
+            courses = FilterCoursesForClient(courses, completedPurchases, targetPlatform, clientBuildNumber);
+
+            if (includePublishedPackageBundleCourses)
+            {
+                var existingIds = courses.Select(c => c.Id).ToHashSet();
+                var packages = await _context.CoursePackages
+                    .AsNoTracking()
+                    .Where(p => p.IsPublished && !p.IsArchived)
+                    .Include(p => p.Items)
+                        .ThenInclude(i => i.Course)
+                    .ToListAsync();
+
+                var visibleBundleCourses = packages
+                    .Where(pkg =>
+                        pkg.MinBuildNumber <= clientBuildNumber &&
+                        (string.IsNullOrEmpty(targetPlatform) ||
+                         string.IsNullOrEmpty(pkg.AllowedPlatforms) ||
+                         MatchesPlatform(pkg.AllowedPlatforms, targetPlatform)))
+                    .SelectMany(pkg => pkg.Items)
+                    .Where(i => i.Course != null && !i.Course.IsArchived && (i.Course.IsPublished || i.Course.IsBundleOnly))
+                    .Where(i => i.Course!.MinBuildNumber <= clientBuildNumber)
+                    .Select(i => i.Course!)
+                    .Where(c => !existingIds.Contains(c.Id))
+                    .GroupBy(c => c.Id)
+                    .Select(g => g.First())
+                    .ToList();
+
+                courses.AddRange(visibleBundleCourses);
+            }
+
+            return (courses, completedPurchases);
+        }
+
+        private string? ResolveTargetPlatform(string? platform)
+        {
+            var targetPlatform = platform?.Trim().ToLower();
+            if (string.IsNullOrEmpty(targetPlatform) && Request?.Headers.TryGetValue("X-App-Platform", out var headerPlatform) == true)
+            {
+                targetPlatform = headerPlatform.ToString().Trim().ToLower();
+            }
+            return targetPlatform;
+        }
+
+        private int ResolveClientBuildNumber()
+        {
+            if (Request?.Headers.TryGetValue("X-App-Build-Number", out var headerBuild) == true &&
+                int.TryParse(headerBuild.ToString().Trim(), out var parsedBuild))
+            {
+                return parsedBuild;
+            }
+            return 0;
+        }
+
+        private static bool MatchesPlatform(string? allowedPlatforms, string targetPlatform)
+        {
+            if (string.IsNullOrWhiteSpace(allowedPlatforms) ||
+                string.Equals(allowedPlatforms, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            return allowedPlatforms
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(p => p.Equals(targetPlatform, StringComparison.OrdinalIgnoreCase) ||
+                          (targetPlatform == "premium" && p.Equals("zarinpal", StringComparison.OrdinalIgnoreCase)) ||
+                          (targetPlatform == "direct" && p.Equals("zarinpal", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        private static List<Course> FilterCoursesForClient(
+            List<Course> courses,
+            List<Guid> completedPurchases,
+            string? targetPlatform,
+            int clientBuildNumber)
+        {
             if (!string.IsNullOrEmpty(targetPlatform))
             {
                 courses = courses.Where(c =>
                     completedPurchases.Contains(c.Id) ||
-                    (!string.Equals(c.AllowedPlatforms, "none", StringComparison.OrdinalIgnoreCase) &&
-                     !string.IsNullOrWhiteSpace(c.AllowedPlatforms) &&
-                     c.AllowedPlatforms.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                         .Any(p => p.Equals(targetPlatform, StringComparison.OrdinalIgnoreCase) ||
-                                  (targetPlatform == "premium" && p.Equals("zarinpal", StringComparison.OrdinalIgnoreCase)) ||
-                                  (targetPlatform == "direct" && p.Equals("zarinpal", StringComparison.OrdinalIgnoreCase))))
+                    MatchesPlatform(c.AllowedPlatforms, targetPlatform)
                 ).ToList();
             }
             else
             {
-                // If no platform header was provided, exclude courses explicitly marked "none" or empty
                 courses = courses.Where(c =>
                     completedPurchases.Contains(c.Id) ||
                     (!string.Equals(c.AllowedPlatforms, "none", StringComparison.OrdinalIgnoreCase) &&
@@ -93,18 +157,18 @@ namespace LeitnerPlatform.API.Controllers.v1
                 ).ToList();
             }
 
-            // Filter courses by client build number (purchased courses are always preserved)
-            int clientBuildNumber = 0;
-            if (Request.Headers.TryGetValue("X-App-Build-Number", out var headerBuild) &&
-                int.TryParse(headerBuild.ToString().Trim(), out var parsedBuild))
-            {
-                clientBuildNumber = parsedBuild;
-            }
-
-            courses = courses.Where(c =>
+            return courses.Where(c =>
                 completedPurchases.Contains(c.Id) ||
                 c.MinBuildNumber <= clientBuildNumber
             ).ToList();
+        }
+
+        [AllowAnonymous]
+        [HttpGet]
+        public async Task<IActionResult> GetCourses([FromQuery] string? platform = null)
+        {
+            var userId = GetUserId();
+            var (courses, completedPurchases) = await GetVisibleCatalogCoursesAsync(userId, platform);
 
             var result = courses.Select(c =>
             {
@@ -143,6 +207,176 @@ namespace LeitnerPlatform.API.Controllers.v1
             });
 
             return Ok(result);
+        }
+
+        [AllowAnonymous]
+        [HttpGet("search-cards")]
+        public async Task<IActionResult> SearchCards(
+            [FromQuery] string? q = null,
+            [FromQuery] Guid? courseId = null,
+            [FromQuery] string? platform = null,
+            [FromQuery] int limit = 50)
+        {
+            var trimmed = (q ?? string.Empty).Trim();
+            var isNumeric = int.TryParse(trimmed, out var parsedCardNumber);
+            if (!isNumeric && trimmed.Length < 2)
+            {
+                return Ok(new
+                {
+                    owned_cards = Array.Empty<object>(),
+                    catalog_course_matches = Array.Empty<object>()
+                });
+            }
+
+            limit = Math.Clamp(limit, 1, 100);
+            var userId = GetUserId();
+            var (accessibleCourses, completedPurchases) = await GetVisibleCatalogCoursesAsync(
+                userId,
+                platform,
+                includePublishedPackageBundleCourses: true);
+
+            // Also treat courses belonging to any completed PackagePurchase as owned
+            var ownedViaPackageIds = new HashSet<Guid>();
+            if (userId != Guid.Empty)
+            {
+                var purchasedPackageIds = await _context.PackagePurchases
+                    .AsNoTracking()
+                    .Where(pp => pp.UserId == userId && pp.Status == "COMPLETED")
+                    .Select(pp => pp.PackageId)
+                    .ToListAsync();
+
+                if (purchasedPackageIds.Count > 0)
+                {
+                    var pkgCourseIds = await _context.CoursePackageItems
+                        .AsNoTracking()
+                        .Where(i => purchasedPackageIds.Contains(i.PackageId))
+                        .Select(i => i.CourseId)
+                        .ToListAsync();
+                    foreach (var id in pkgCourseIds)
+                    {
+                        ownedViaPackageIds.Add(id);
+                    }
+                }
+            }
+
+            if (courseId.HasValue)
+            {
+                accessibleCourses = accessibleCourses.Where(c => c.Id == courseId.Value).ToList();
+            }
+
+            if (accessibleCourses.Count == 0)
+            {
+                return Ok(new
+                {
+                    owned_cards = Array.Empty<object>(),
+                    catalog_course_matches = Array.Empty<object>()
+                });
+            }
+
+            var courseLookup = accessibleCourses.ToDictionary(c => c.Id);
+            var ownedCourseIds = accessibleCourses
+                .Where(c => (c.Price == 0 && !c.IsBundleOnly) ||
+                            completedPurchases.Contains(c.Id) ||
+                            ownedViaPackageIds.Contains(c.Id))
+                .Select(c => c.Id)
+                .ToHashSet();
+            var unownedCourseIds = accessibleCourses
+                .Where(c => !ownedCourseIds.Contains(c.Id))
+                .Select(c => c.Id)
+                .ToHashSet();
+
+            var lowerQuery = trimmed.ToLowerInvariant();
+            var tokens = lowerQuery
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Distinct()
+                .ToArray();
+
+            var accessibleIds = courseLookup.Keys.ToList();
+            IQueryable<Card> matchingQuery = _context.Cards
+                .AsNoTracking()
+                .Where(c => accessibleIds.Contains(c.CourseId));
+
+            if (isNumeric)
+            {
+                matchingQuery = matchingQuery.Where(c =>
+                    c.CardNumber == parsedCardNumber ||
+                    c.QuestionText.ToLower().Contains(lowerQuery) ||
+                    c.AnswerText.ToLower().Contains(lowerQuery));
+            }
+            else if (tokens.Length == 1)
+            {
+                var token = tokens[0];
+                matchingQuery = matchingQuery.Where(c =>
+                    c.QuestionText.ToLower().Contains(token) ||
+                    c.AnswerText.ToLower().Contains(token));
+            }
+            else
+            {
+                foreach (var token in tokens)
+                {
+                    var localToken = token;
+                    matchingQuery = matchingQuery.Where(c =>
+                        c.QuestionText.ToLower().Contains(localToken) ||
+                        c.AnswerText.ToLower().Contains(localToken));
+                }
+            }
+
+            var ownedCardMatches = ownedCourseIds.Count == 0
+                ? new List<object>()
+                : (await matchingQuery
+                    .Where(c => ownedCourseIds.Contains(c.CourseId))
+                    .OrderBy(c => c.CardNumber)
+                    .Take(limit)
+                    .Select(c => new
+                    {
+                        c.CourseId,
+                        c.CardNumber,
+                        c.QuestionText,
+                        c.AnswerText
+                    })
+                    .ToListAsync())
+                    .Select(c => (object)new
+                    {
+                        course_id = c.CourseId,
+                        course_title = courseLookup.TryGetValue(c.CourseId, out var course) ? course.Title : string.Empty,
+                        card_number = c.CardNumber,
+                        question_text = c.QuestionText,
+                        answer_text = c.AnswerText
+                    })
+                    .ToList();
+
+            var catalogCourseMatches = unownedCourseIds.Count == 0
+                ? new List<object>()
+                : (await matchingQuery
+                    .Where(c => unownedCourseIds.Contains(c.CourseId))
+                    .GroupBy(c => c.CourseId)
+                    .Select(g => new
+                    {
+                        CourseId = g.Key,
+                        MatchCount = g.Count()
+                    })
+                    .ToListAsync())
+                    .Where(g => courseLookup.ContainsKey(g.CourseId))
+                    .OrderByDescending(g => g.MatchCount)
+                    .Select(g =>
+                    {
+                        var course = courseLookup[g.CourseId];
+                        return (object)new
+                        {
+                            course_id = course.Id,
+                            course_title = course.Title,
+                            match_count = g.MatchCount,
+                            price = course.Price,
+                            is_bundle_only = course.IsBundleOnly
+                        };
+                    })
+                    .ToList();
+
+            return Ok(new
+            {
+                owned_cards = ownedCardMatches,
+                catalog_course_matches = catalogCourseMatches
+            });
         }
 
         [HttpPost("{id}/download-token")]

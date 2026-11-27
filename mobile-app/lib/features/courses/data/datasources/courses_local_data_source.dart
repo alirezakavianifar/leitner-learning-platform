@@ -10,8 +10,8 @@ import 'package:mobile_app/features/courses/data/models/course_model.dart';
 import 'package:mobile_app/features/courses/data/models/course_package_model.dart';
 
 abstract class CoursesLocalDataSource {
-  Future<void> cacheCourses(List<CourseModel> courses);
-  Future<List<CourseModel>> getCachedCourses();
+  Future<void> cacheCourses(List<CourseModel> courses, {List<CourseModel> packageCourses = const []});
+  Future<List<CourseModel>> getCachedCourses({bool includeBundleOnly = false});
   Future<void> cachePackages(List<CoursePackageModel> packages);
   Future<List<CoursePackageModel>> getCachedPackages([List<CourseModel>? preloadedCourses]);
   Future<bool> isCourseDownloaded(String courseId);
@@ -41,8 +41,16 @@ class CoursesLocalDataSourceImpl implements CoursesLocalDataSource {
   }
 
   @override
-  Future<void> cacheCourses(List<CourseModel> courses) async {
+  Future<void> cacheCourses(List<CourseModel> courses, {List<CourseModel> packageCourses = const []}) async {
     final db = await databaseHelper.localDatabase;
+    final mergedById = <String, CourseModel>{};
+    for (final course in courses) {
+      mergedById[course.id] = course;
+    }
+    for (final pkgCourse in packageCourses) {
+      mergedById.putIfAbsent(pkgCourse.id, () => pkgCourse);
+    }
+
     await db.transaction((txn) async {
       // Preserve locally-known downloaded versions - the server response never
       // carries this client-owned state, and a plain REPLACE would wipe it.
@@ -59,7 +67,7 @@ class CoursesLocalDataSourceImpl implements CoursesLocalDataSource {
       await txn.delete('courses_cache');
 
       // Insert new cache items
-      for (final course in courses) {
+      for (final course in mergedById.values) {
         await txn.insert(
           'courses_cache',
           course.toCacheMap(),
@@ -80,9 +88,13 @@ class CoursesLocalDataSourceImpl implements CoursesLocalDataSource {
   }
 
   @override
-  Future<List<CourseModel>> getCachedCourses() async {
+  Future<List<CourseModel>> getCachedCourses({bool includeBundleOnly = false}) async {
     final db = await databaseHelper.localDatabase;
-    final List<Map<String, dynamic>> maps = await db.query('courses_cache', orderBy: 'title');
+    final List<Map<String, dynamic>> maps = await db.query(
+      'courses_cache',
+      where: includeBundleOnly ? null : 'is_bundle_only = 0 OR is_purchased = 1',
+      orderBy: 'title',
+    );
     if (maps.isEmpty) return [];
 
     final baseDir = await _getBaseCoursesDirectory();
@@ -120,6 +132,13 @@ class CoursesLocalDataSourceImpl implements CoursesLocalDataSource {
 
         int order = 0;
         for (final c in pkg.courses) {
+          if (c is CourseModel) {
+            await txn.insert(
+              'courses_cache',
+              c.toCacheMap(),
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+          }
           await txn.insert(
             'package_courses_cache',
             {
@@ -137,7 +156,7 @@ class CoursesLocalDataSourceImpl implements CoursesLocalDataSource {
   @override
   Future<List<CoursePackageModel>> getCachedPackages([List<CourseModel>? preloadedCourses]) async {
     final db = await databaseHelper.localDatabase;
-    final cachedCourses = preloadedCourses ?? await getCachedCourses();
+    final cachedCourses = preloadedCourses ?? await getCachedCourses(includeBundleOnly: true);
     final courseMap = {for (final c in cachedCourses) c.id: c};
 
     final List<Map<String, dynamic>> pkgMaps = await db.query('packages_cache', orderBy: 'title');
@@ -148,6 +167,14 @@ class CoursesLocalDataSourceImpl implements CoursesLocalDataSource {
       'package_courses_cache',
       orderBy: 'package_id, display_order',
     );
+
+    if (preloadedCourses != null &&
+        allItemRows.any((item) => !courseMap.containsKey(item['course_id'] as String))) {
+      final fullCourses = await getCachedCourses(includeBundleOnly: true);
+      for (final c in fullCourses) {
+        courseMap.putIfAbsent(c.id, () => c);
+      }
+    }
 
     final Map<String, List<CourseModel>> packageCoursesMap = {};
     for (final item in allItemRows) {

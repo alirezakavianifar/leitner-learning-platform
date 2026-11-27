@@ -259,10 +259,7 @@ class HomeHubScreenState extends State<HomeHubScreen> with WidgetsBindingObserve
         key: _coursesNavigatorKey,
         observers: [_observers[2]],
         onGenerateRoute: (settings) => MaterialPageRoute(
-          builder: (context) => BlocProvider<CoursesBloc>(
-            create: (_) => di.sl<CoursesBloc>(),
-            child: CoursesScreen(tabNotifier: _coursesTabNotifier),
-          ),
+          builder: (context) => CoursesScreen(tabNotifier: _coursesTabNotifier),
         ),
       ),
     ];
@@ -396,9 +393,14 @@ class HomeHubScreenState extends State<HomeHubScreen> with WidgetsBindingObserve
     final appBarIconSize = configState is ConfigLoaded
         ? configState.config.appBarIconSize
         : (configState is ConfigMaintenance ? configState.config.appBarIconSize : 24.0);
+    final enableSearchV2 = configState is ConfigLoaded
+        ? configState.config.enableSearchV2
+        : (configState is ConfigMaintenance ? configState.config.enableSearchV2 : true);
 
-    return MultiBlocListener(
-      listeners: [
+    return BlocProvider<CoursesBloc>(
+      create: (_) => di.sl<CoursesBloc>(),
+      child: MultiBlocListener(
+        listeners: [
         BlocListener<AuthBloc, AuthState>(
           listener: (context, state) {
             if (state is UnauthenticatedState) {
@@ -473,7 +475,7 @@ class HomeHubScreenState extends State<HomeHubScreen> with WidgetsBindingObserve
                         ),
                   ),
                   actions: [
-                    if (_currentIndex == 2)
+                    if (enableSearchV2)
                       IconButton(
                         icon: Icon(Icons.search, color: AppColors.primary, size: appBarIconSize),
                         tooltip: 'Search',
@@ -613,6 +615,7 @@ class HomeHubScreenState extends State<HomeHubScreen> with WidgetsBindingObserve
                 ),
               ),
         ),
+      ),
       ),
     );
   }

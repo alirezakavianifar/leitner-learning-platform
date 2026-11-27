@@ -573,5 +573,189 @@ namespace LeitnerPlatform.Tests
             Assert.Equal(3, listBuild4.Count);
             Assert.Contains(listBuild4, item => (string)item.GetType().GetProperty("title")!.GetValue(item)! == "New Version Course");
         }
+
+        [Fact]
+        public async Task CourseController_SearchCards_ShouldReturnOwnedCardsAndSafeCatalogCounts()
+        {
+            // Arrange
+            var db = GetDatabaseContext();
+            var userId = Guid.NewGuid();
+
+            var freeCourse = new Course
+            {
+                Id = Guid.NewGuid(),
+                Title = "Free Grammar",
+                Price = 0m,
+                IsPublished = true,
+                AllowedPlatforms = "zarinpal,bazaar",
+                CreatedAt = DateTime.UtcNow
+            };
+
+            var purchasedNotDownloaded = new Course
+            {
+                Id = Guid.NewGuid(),
+                Title = "504 Essential Words",
+                Price = 50000m,
+                IsPublished = true,
+                AllowedPlatforms = "zarinpal,bazaar",
+                CreatedAt = DateTime.UtcNow
+            };
+
+            var unpurchasedPaidCourse = new Course
+            {
+                Id = Guid.NewGuid(),
+                Title = "IELTS Academic Masterclass",
+                Price = 120000m,
+                IsPublished = true,
+                AllowedPlatforms = "zarinpal,bazaar",
+                CreatedAt = DateTime.UtcNow
+            };
+
+            var bundleOnlyCourse = new Course
+            {
+                Id = Guid.NewGuid(),
+                Title = "Bundle Secret Grammar",
+                Price = 80000m,
+                IsPublished = true,
+                IsBundleOnly = true,
+                AllowedPlatforms = "zarinpal,bazaar",
+                CreatedAt = DateTime.UtcNow
+            };
+
+            var archivedUnpurchased = new Course
+            {
+                Id = Guid.NewGuid(),
+                Title = "Archived Hidden Course",
+                Price = 40000m,
+                IsPublished = true,
+                IsArchived = true,
+                AllowedPlatforms = "zarinpal,bazaar",
+                CreatedAt = DateTime.UtcNow
+            };
+
+            await db.Courses.AddRangeAsync(
+                freeCourse,
+                purchasedNotDownloaded,
+                unpurchasedPaidCourse,
+                bundleOnlyCourse,
+                archivedUnpurchased);
+
+            var bundlePkg = new CoursePackage
+            {
+                Id = Guid.NewGuid(),
+                Title = "Pro Bundle",
+                Price = 100000m,
+                IsPublished = true,
+                AllowedPlatforms = "zarinpal,bazaar",
+                CreatedAt = DateTime.UtcNow
+            };
+            await db.CoursePackages.AddAsync(bundlePkg);
+            await db.CoursePackageItems.AddAsync(new CoursePackageItem
+            {
+                PackageId = bundlePkg.Id,
+                CourseId = bundleOnlyCourse.Id,
+                DisplayOrder = 0
+            });
+
+            await db.Purchases.AddAsync(new Purchase
+            {
+                Id = Guid.NewGuid(),
+                UserId = userId,
+                CourseId = purchasedNotDownloaded.Id,
+                PaymentProvider = "ZARINPAL",
+                TransactionId = "TX_OWNED_504",
+                Status = "COMPLETED",
+                PurchasedAt = DateTime.UtcNow
+            });
+
+            await db.Cards.AddRangeAsync(
+                new Card
+                {
+                    Id = Guid.NewGuid(),
+                    CourseId = freeCourse.Id,
+                    CardNumber = 1,
+                    QuestionText = "Present tense example",
+                    AnswerText = "I study English every day."
+                },
+                new Card
+                {
+                    Id = Guid.NewGuid(),
+                    CourseId = purchasedNotDownloaded.Id,
+                    CardNumber = 12,
+                    QuestionText = "Abundant meaning",
+                    AnswerText = "Existing in large quantities; present everywhere."
+                },
+                new Card
+                {
+                    Id = Guid.NewGuid(),
+                    CourseId = unpurchasedPaidCourse.Id,
+                    CardNumber = 3,
+                    QuestionText = "Present arguments clearly in essay",
+                    AnswerText = "Secret paid answer that must not leak"
+                },
+                new Card
+                {
+                    Id = Guid.NewGuid(),
+                    CourseId = bundleOnlyCourse.Id,
+                    CardNumber = 5,
+                    QuestionText = "Present participle usage in bundle",
+                    AnswerText = "Secret bundle answer that must not leak"
+                },
+                new Card
+                {
+                    Id = Guid.NewGuid(),
+                    CourseId = archivedUnpurchased.Id,
+                    CardNumber = 8,
+                    QuestionText = "Present in archived course",
+                    AnswerText = "Must never appear"
+                });
+
+            await db.SaveChangesAsync();
+
+            var controller = new CourseController(db);
+            var claimsPrincipal = new ClaimsPrincipal(new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, userId.ToString())
+            }, "TestAuth"));
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = claimsPrincipal }
+            };
+            controller.ControllerContext.HttpContext.Request.Headers["X-App-Platform"] = "zarinpal";
+
+            // Act
+            var actionResult = await controller.SearchCards(q: "present");
+
+            // Assert
+            var okResult = Assert.IsType<OkObjectResult>(actionResult);
+            var payload = okResult.Value!;
+            var ownedCards = (Assert.IsAssignableFrom<System.Collections.Generic.IEnumerable<object>>(
+                payload.GetType().GetProperty("owned_cards")!.GetValue(payload)!)).ToList();
+            var catalogMatches = (Assert.IsAssignableFrom<System.Collections.Generic.IEnumerable<object>>(
+                payload.GetType().GetProperty("catalog_course_matches")!.GetValue(payload)!)).ToList();
+
+            // Owned cards: freeCourse (#1) + purchasedNotDownloaded (#12)
+            Assert.Equal(2, ownedCards.Count);
+            Assert.Contains(ownedCards, item => (Guid)item.GetType().GetProperty("course_id")!.GetValue(item)! == freeCourse.Id);
+            Assert.Contains(ownedCards, item => (Guid)item.GetType().GetProperty("course_id")!.GetValue(item)! == purchasedNotDownloaded.Id);
+
+            // Unpurchased catalog courses: unpurchasedPaidCourse (1) + bundleOnlyCourse (1); archivedUnpurchased excluded
+            Assert.Equal(2, catalogMatches.Count);
+            Assert.Contains(catalogMatches, item =>
+                (Guid)item.GetType().GetProperty("course_id")!.GetValue(item)! == unpurchasedPaidCourse.Id &&
+                (int)item.GetType().GetProperty("match_count")!.GetValue(item)! == 1);
+            Assert.Contains(catalogMatches, item =>
+                (Guid)item.GetType().GetProperty("course_id")!.GetValue(item)! == bundleOnlyCourse.Id &&
+                (bool)item.GetType().GetProperty("is_bundle_only")!.GetValue(item)! == true);
+            Assert.DoesNotContain(catalogMatches, item =>
+                (Guid)item.GetType().GetProperty("course_id")!.GetValue(item)! == archivedUnpurchased.Id);
+
+            // Ensure unpurchased answers are not exposed anywhere in catalog_course_matches
+            foreach (var match in catalogMatches)
+            {
+                Assert.Null(match.GetType().GetProperty("answer_text"));
+                Assert.Null(match.GetType().GetProperty("question_text"));
+            }
+        }
     }
 }
