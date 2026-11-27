@@ -1,9 +1,12 @@
 using System;
+using System.IO;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Logging;
 using LeitnerPlatform.Core.Entities;
 using LeitnerPlatform.Core.Interfaces;
 
@@ -16,10 +19,12 @@ namespace LeitnerPlatform.API.Controllers.v1
     public class UserController : ControllerBase
     {
         private readonly IUserRepository _userRepository;
+        private readonly ILogger<UserController>? _logger;
 
-        public UserController(IUserRepository userRepository)
+        public UserController(IUserRepository userRepository, ILogger<UserController>? logger = null)
         {
             _userRepository = userRepository;
+            _logger = logger;
         }
 
         [HttpGet("profile")]
@@ -117,8 +122,8 @@ namespace LeitnerPlatform.API.Controllers.v1
             }
 
             var allowedExtensions = new[] { ".png", ".jpg", ".jpeg", ".webp" };
-            var ext = System.IO.Path.GetExtension(file.FileName).ToLowerInvariant();
-            if (!System.Linq.Enumerable.Contains(allowedExtensions, ext))
+            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            if (!allowedExtensions.Contains(ext))
             {
                 return BadRequest(new { success = false, message = "Invalid file type. Allowed formats: PNG, JPG, WEBP." });
             }
@@ -126,6 +131,11 @@ namespace LeitnerPlatform.API.Controllers.v1
             if (file.Length > 5 * 1024 * 1024)
             {
                 return BadRequest(new { success = false, message = "File size exceeds the 5MB limit." });
+            }
+
+            if (!await HasValidImageSignatureAsync(file, ext))
+            {
+                return BadRequest(new { success = false, message = "Invalid or corrupted image file content." });
             }
 
             var user = await _userRepository.GetByIdAsync(userId);
@@ -136,29 +146,20 @@ namespace LeitnerPlatform.API.Controllers.v1
 
             try
             {
-                var wwwrootPath = System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "wwwroot");
-                var avatarsDir = System.IO.Path.Combine(wwwrootPath, "uploads", "avatars");
-                if (!System.IO.Directory.Exists(avatarsDir))
+                var wwwrootPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+                var avatarsDir = Path.Combine(wwwrootPath, "uploads", "avatars");
+                if (!Directory.Exists(avatarsDir))
                 {
-                    System.IO.Directory.CreateDirectory(avatarsDir);
+                    Directory.CreateDirectory(avatarsDir);
                 }
 
-                // Delete previous avatar file if exists
-                if (!string.IsNullOrEmpty(user.ProfilePictureUrl) && user.ProfilePictureUrl.StartsWith("/uploads/avatars/"))
-                {
-                    var oldFileName = System.IO.Path.GetFileName(user.ProfilePictureUrl);
-                    var oldFilePath = System.IO.Path.Combine(avatarsDir, oldFileName);
-                    if (System.IO.File.Exists(oldFilePath))
-                    {
-                        try { System.IO.File.Delete(oldFilePath); } catch { }
-                    }
-                }
-
+                var previousAvatarUrl = user.ProfilePictureUrl;
                 var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                var fileName = $"avatar_{user.Id}_{timestamp}{ext}";
-                var targetPath = System.IO.Path.Combine(avatarsDir, fileName);
+                var uniqueSuffix = Guid.NewGuid().ToString("N").Substring(0, 6);
+                var fileName = $"avatar_{user.Id}_{timestamp}_{uniqueSuffix}{ext}";
+                var targetPath = Path.Combine(avatarsDir, fileName);
 
-                using (var stream = new System.IO.FileStream(targetPath, System.IO.FileMode.Create))
+                using (var stream = new FileStream(targetPath, FileMode.Create))
                 {
                     await file.CopyToAsync(stream);
                 }
@@ -168,6 +169,9 @@ namespace LeitnerPlatform.API.Controllers.v1
 
                 await _userRepository.UpdateAsync(user);
                 await _userRepository.SaveChangesAsync();
+
+                // Delete previous avatar only after the replacement file and DB update succeed
+                TryDeleteManagedAvatarFile(avatarsDir, previousAvatarUrl, fileName);
 
                 return Ok(new
                 {
@@ -189,6 +193,7 @@ namespace LeitnerPlatform.API.Controllers.v1
             }
             catch (Exception ex)
             {
+                _logger?.LogError(ex, "Failed to upload avatar for user {UserId}", userId);
                 return StatusCode(500, new { success = false, message = $"Failed to upload avatar: {ex.Message}" });
             }
         }
@@ -208,23 +213,60 @@ namespace LeitnerPlatform.API.Controllers.v1
                 return NotFound(new { success = false, message = "User profile not found." });
             }
 
-            if (!string.IsNullOrEmpty(user.ProfilePictureUrl) && user.ProfilePictureUrl.StartsWith("/uploads/avatars/"))
-            {
-                var wwwrootPath = System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "wwwroot");
-                var avatarsDir = System.IO.Path.Combine(wwwrootPath, "uploads", "avatars");
-                var oldFileName = System.IO.Path.GetFileName(user.ProfilePictureUrl);
-                var oldFilePath = System.IO.Path.Combine(avatarsDir, oldFileName);
-                if (System.IO.File.Exists(oldFilePath))
-                {
-                    try { System.IO.File.Delete(oldFilePath); } catch { }
-                }
-            }
-
+            var previousAvatarUrl = user.ProfilePictureUrl;
             user.ProfilePictureUrl = null;
             await _userRepository.UpdateAsync(user);
             await _userRepository.SaveChangesAsync();
 
+            var wwwrootPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+            var avatarsDir = Path.Combine(wwwrootPath, "uploads", "avatars");
+            TryDeleteManagedAvatarFile(avatarsDir, previousAvatarUrl, currentFileName: null);
+
             return Ok(new { success = true, message = "Avatar removed successfully." });
+        }
+
+        private static async Task<bool> HasValidImageSignatureAsync(Microsoft.AspNetCore.Http.IFormFile file, string ext)
+        {
+            var header = new byte[12];
+            using var stream = file.OpenReadStream();
+            var read = await stream.ReadAsync(header.AsMemory(0, header.Length));
+            if (read < 3) return false;
+
+            return ext switch
+            {
+                ".png" => read >= 4 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47,
+                ".jpg" or ".jpeg" => header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
+                ".webp" => read >= 12
+                    && header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46
+                    && header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50,
+                _ => false
+            };
+        }
+
+        private static void TryDeleteManagedAvatarFile(string avatarsDir, string? avatarUrl, string? currentFileName)
+        {
+            if (string.IsNullOrEmpty(avatarUrl) || !avatarUrl.StartsWith("/uploads/avatars/", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var fileName = Path.GetFileName(avatarUrl);
+            if (string.IsNullOrEmpty(fileName) || string.Equals(fileName, currentFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var avatarsRootFull = Path.GetFullPath(avatarsDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var candidateFull = Path.GetFullPath(Path.Combine(avatarsDir, fileName));
+            if (!candidateFull.StartsWith(avatarsRootFull, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (System.IO.File.Exists(candidateFull))
+            {
+                try { System.IO.File.Delete(candidateFull); } catch { }
+            }
         }
 
         private Guid GetUserId()

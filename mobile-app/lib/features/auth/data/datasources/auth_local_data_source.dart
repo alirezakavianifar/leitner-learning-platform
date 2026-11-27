@@ -23,8 +23,10 @@ abstract class AuthLocalDataSource {
     String? profilePictureUrl,
   });
   Future<User?> getCachedUser();
-  Future<void> cacheAvatarPath(String path);
+  Future<void> cacheAvatarPath(String? path);
   Future<String?> getCachedAvatarPath();
+  Future<void> cachePendingAvatarPath(String? path);
+  Future<String?> getPendingAvatarPath();
 }
 
 class AuthLocalDataSourceImpl implements AuthLocalDataSource {
@@ -67,6 +69,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
     await sharedPreferences.remove('user_profile_picture_url');
     await sharedPreferences.remove('user_created_at');
     await sharedPreferences.remove('user_avatar_path');
+    await sharedPreferences.remove('pending_avatar_upload_path');
   }
 
   @override
@@ -147,13 +150,31 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
   }
 
   @override
-  Future<void> cacheAvatarPath(String path) async {
-    await sharedPreferences.setString('user_avatar_path', path);
+  Future<void> cacheAvatarPath(String? path) async {
+    if (path == null || path.trim().isEmpty) {
+      await sharedPreferences.remove('user_avatar_path');
+    } else {
+      await sharedPreferences.setString('user_avatar_path', path);
+    }
   }
 
   @override
-  Future<String?> getCachedAvatarPath() async {
-    final rawPath = sharedPreferences.getString('user_avatar_path');
+  Future<String?> getCachedAvatarPath() => _resolveMigratedDocPath('user_avatar_path');
+
+  @override
+  Future<void> cachePendingAvatarPath(String? path) async {
+    if (path == null || path.trim().isEmpty) {
+      await sharedPreferences.remove('pending_avatar_upload_path');
+    } else {
+      await sharedPreferences.setString('pending_avatar_upload_path', path);
+    }
+  }
+
+  @override
+  Future<String?> getPendingAvatarPath() => _resolveMigratedDocPath('pending_avatar_upload_path');
+
+  Future<String?> _resolveMigratedDocPath(String key) async {
+    final rawPath = sharedPreferences.getString(key);
     if (rawPath == null || rawPath.trim().isEmpty) return null;
 
     final file = File(rawPath);
@@ -166,7 +187,7 @@ class AuthLocalDataSourceImpl implements AuthLocalDataSource {
       final baseName = p.basename(rawPath);
       final migratedFile = File(p.join(appDir.path, baseName));
       if (await migratedFile.exists()) {
-        await sharedPreferences.setString('user_avatar_path', migratedFile.path);
+        await sharedPreferences.setString(key, migratedFile.path);
         return migratedFile.path;
       }
     } catch (_) {}

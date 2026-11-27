@@ -28,6 +28,31 @@ services:
     networks:
       - leitner-network
 
+  # 2b. One-shot permission repair for existing Docker named volumes (uploadsdata / coursesdata)
+  volumes-init:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile.backend
+    container_name: leitner-volumes-init
+    user: "0:0"
+    restart: "no"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        APP_USER_ID="$${APP_UID:-1654}"
+        mkdir -p /app/wwwroot/courses \
+          /app/wwwroot/uploads/avatars \
+          /app/wwwroot/uploads/branding \
+          /app/wwwroot/uploads/covers \
+          /app/wwwroot/uploads/packages \
+          /app/wwwroot/uploads/banners
+        chown -R "$${APP_USER_ID}:$${APP_USER_ID}" /app/wwwroot/courses /app/wwwroot/uploads
+        chmod -R u+rwX,go+rX /app/wwwroot/courses /app/wwwroot/uploads
+    volumes:
+      - coursesdata:/app/wwwroot/courses
+      - uploadsdata:/app/wwwroot/uploads
+
   # 3. ASP.NET Core Web API Server (.NET 8 LTS)
   backend:
     build:
@@ -36,8 +61,12 @@ services:
     container_name: leitner-backend-api
     restart: always
     depends_on:
-      - db
-      - redis
+      db:
+        condition: service_started
+      redis:
+        condition: service_started
+      volumes-init:
+        condition: service_completed_successfully
     env_file:
       - ../.env
     environment:

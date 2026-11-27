@@ -14,9 +14,14 @@ COPY publish/ .
 # Copy database migrations
 COPY deployment/db/migrations ./db/migrations
 
-# Ensure the non-privileged app user can write rebuilt course packages
-# into wwwroot/courses after admin uploads (directory is otherwise root-owned 755).
+# Ensure the non-privileged app user can write rebuilt course packages and uploaded media
+# into wwwroot/courses and wwwroot/uploads (otherwise Docker initializes new named volumes as root-owned 755).
 RUN mkdir -p /app/wwwroot/courses \
+        /app/wwwroot/uploads/avatars \
+        /app/wwwroot/uploads/branding \
+        /app/wwwroot/uploads/covers \
+        /app/wwwroot/uploads/packages \
+        /app/wwwroot/uploads/banners \
     && chown -R $APP_UID:$APP_UID /app/wwwroot
 
 # Run as non-privileged app user for security hardening

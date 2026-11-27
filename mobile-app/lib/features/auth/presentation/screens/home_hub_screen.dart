@@ -32,7 +32,8 @@ import 'package:mobile_app/features/config/presentation/bloc/config_bloc.dart';
 import 'package:mobile_app/features/config/presentation/bloc/config_state.dart';
 import 'package:mobile_app/core/widgets/app_logo.dart';
 import 'package:mobile_app/core/services/review_notification_scheduler.dart';
-import 'package:mobile_app/core/utils/image_url_resolver.dart';
+import 'package:mobile_app/features/auth/data/datasources/auth_local_data_source.dart';
+import 'package:mobile_app/features/auth/presentation/widgets/user_avatar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class HomeHubScreen extends StatefulWidget {
@@ -50,6 +51,8 @@ class HomeHubScreenState extends State<HomeHubScreen> with WidgetsBindingObserve
   late final EventBus _eventBus;
   StreamSubscription<DomainEvent>? _eventSubscription;
   int _unreadNotificationsCount = 0;
+  File? _cachedAvatarFile;
+  File? _pendingAvatarFile;
 
   final GlobalKey<NavigatorState> _dashboardNavigatorKey = GlobalKey<NavigatorState>();
   final GlobalKey<NavigatorState> _reviewNavigatorKey = GlobalKey<NavigatorState>();
@@ -185,6 +188,7 @@ class HomeHubScreenState extends State<HomeHubScreen> with WidgetsBindingObserve
     _eventBus = di.sl<EventBus>();
 
     _loadUnreadNotifications();
+    _refreshLocalAvatarFiles();
 
     _eventSubscription = _eventBus.on<DomainEvent>().listen((event) {
       if (event is AnnouncementsUpdated) {
@@ -813,24 +817,36 @@ class HomeHubScreenState extends State<HomeHubScreen> with WidgetsBindingObserve
     );
   }
 
+  Future<void> _refreshLocalAvatarFiles() async {
+    try {
+      final localDs = di.sl.isRegistered<AuthLocalDataSource>() ? di.sl<AuthLocalDataSource>() : null;
+      if (localDs == null) return;
+      final cachedPath = await localDs.getCachedAvatarPath();
+      final pendingPath = await localDs.getPendingAvatarPath();
+      if (!mounted) return;
+      setState(() {
+        _cachedAvatarFile = cachedPath != null ? File(cachedPath) : null;
+        _pendingAvatarFile = pendingPath != null ? File(pendingPath) : null;
+      });
+    } catch (_) {}
+  }
+
   Widget _buildDrawer(BuildContext context) {
     final loc = AppLocalizations.of(context);
     final prefs = di.sl<SharedPreferences>();
-    final username = prefs.getString('user_username') ?? 'User';
-    final rawField = prefs.getString('user_educational_field') ?? 'General';
-    final rawLevel = prefs.getString('user_educational_level') ?? 'Student';
+    final authState = context.watch<AuthBloc>().state;
+    final authUser = authState is AuthenticatedState ? authState.user : null;
+
+    final username = authUser?.username ?? prefs.getString('user_username') ?? 'User';
+    final rawField = authUser?.educationalField ?? prefs.getString('user_educational_field') ?? 'General';
+    final rawLevel = authUser?.educationalLevel ?? prefs.getString('user_educational_level') ?? 'Student';
     final educationalField = loc.translate(rawField);
     final educationalLevel = loc.translate(rawLevel);
-    final avatarPath = prefs.getString('user_avatar_path');
-    final avatarUrl = prefs.getString('user_profile_picture_url');
-    ImageProvider? avatarImage;
-    if (avatarPath != null && avatarPath.isNotEmpty && File(avatarPath).existsSync()) {
-      avatarImage = FileImage(File(avatarPath));
-    } else if (avatarUrl != null && avatarUrl.trim().isNotEmpty) {
-      final resolved = resolveImageUrl(avatarUrl);
-      if (resolved != null) {
-        avatarImage = NetworkImage(resolved);
-      }
+    final avatarUrl = authUser?.profilePictureUrl ?? prefs.getString('user_profile_picture_url');
+
+    File? localAvatarFile = _pendingAvatarFile;
+    if (localAvatarFile == null && (avatarUrl == null || avatarUrl.trim().isEmpty)) {
+      localAvatarFile = _cachedAvatarFile;
     }
 
     return Drawer(
@@ -854,18 +870,12 @@ class HomeHubScreenState extends State<HomeHubScreen> with WidgetsBindingObserve
             ),
             child: Row(
               children: [
-                CircleAvatar(
+                UserAvatar(
                   radius: 28,
+                  imageUrl: avatarUrl,
+                  localFile: localAvatarFile,
                   backgroundColor: Colors.white.withOpacity(0.2),
-                  backgroundImage: avatarImage,
-                  onBackgroundImageError: avatarImage != null
-                      ? (exception, stackTrace) {
-                          // Silently catch image loading errors so fallback or background stays clean
-                        }
-                      : null,
-                  child: avatarImage == null
-                      ? const Icon(Icons.person, size: 32, color: Colors.white)
-                      : null,
+                  fallbackIconColor: Colors.white,
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -915,6 +925,7 @@ class HomeHubScreenState extends State<HomeHubScreen> with WidgetsBindingObserve
                       context,
                       MaterialPageRoute(builder: (_) => const ProfileScreen()),
                     );
+                    await _refreshLocalAvatarFiles();
                     if (mounted) {
                       setState(() {});
                     }

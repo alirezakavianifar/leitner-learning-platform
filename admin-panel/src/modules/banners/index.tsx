@@ -4,6 +4,8 @@ import { localizeNumber } from '../../i18n';
 import { api } from '../../services/api';
 import type { Banner, AdminModule } from '../../types';
 import { useToast } from '../../components/ToastContext';
+import { ImageUploadField } from '../../components/ImageUploadField';
+import { resolveAdminAssetUrl } from '../../utils/imageUrl';
 
 export const BannersView: React.FC = () => {
   const { t } = useTranslation();
@@ -152,9 +154,9 @@ export const BannersView: React.FC = () => {
                 banners.map((item) => (
                   <tr key={item.id}>
                     <td>
-                      <a href={item.image_url} target="_blank" rel="noopener noreferrer" title={item.image_url}>
+                      <a href={resolveAdminAssetUrl(item.image_url)} target="_blank" rel="noopener noreferrer" title={item.image_url}>
                         <img
-                          src={item.image_url}
+                          src={resolveAdminAssetUrl(item.image_url)}
                           alt="banner"
                           style={{
                             width: '80px',
@@ -252,20 +254,16 @@ export const BannersView: React.FC = () => {
             </div>
             <form onSubmit={handleSubmit}>
               <div className="modal-body">
-                <div className="form-group">
-                  <label>{t('banners.field_image')}</label>
-                  <input type="url" placeholder="https://..." value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} required />
-                  {imageUrl.trim() && (
-                    <div style={{ marginTop: '8px' }}>
-                      <img
-                        src={imageUrl.trim()}
-                        alt="Preview"
-                        style={{ width: '100%', maxHeight: '110px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--border-color)' }}
-                        onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
-                      />
-                    </div>
-                  )}
-                </div>
+                <ImageUploadField
+                  label={t('banners.field_image')}
+                  value={imageUrl}
+                  onChange={setImageUrl}
+                  category="banners"
+                  placeholder="/uploads/banners/... or https://..."
+                  required
+                  previewMaxHeight="110px"
+                  previewFullWidth
+                />
                 <div className="form-group">
                   <label>{t('banners.field_link', 'Action Link URL / In-App Course Target')}</label>
                   <input

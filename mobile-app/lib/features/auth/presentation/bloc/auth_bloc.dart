@@ -233,7 +233,10 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     );
 
     await result.fold(
-      (failure) async => emit(AuthErrorState(message: failure.message)),
+      (failure) async => emit(AuthErrorState(
+        message: failure.message,
+        errorCode: (failure is ServerFailure) ? failure.errorCode : null,
+      )),
       (user) async {
         // Preserve the existing cached JWT token — do NOT wipe it
         final cachedToken = await localDataSource.getCachedToken() ?? '';

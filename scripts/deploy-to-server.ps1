@@ -266,9 +266,9 @@ if (-not $deployOk) {
     Exit 1
 }
 
-# 6. Verify Running State
-Write-Host "`nDeployment finished. Verifying container status..." -ForegroundColor Green
-$VerifyCmd = "cd /opt/leitner-platform && docker compose -f deployment/docker-compose.yml ps"
+# 6. Verify Running State & Upload Volume Permissions
+Write-Host "`nDeployment finished. Verifying container status and upload directory writability..." -ForegroundColor Green
+$VerifyCmd = "cd /opt/leitner-platform && docker compose -f deployment/docker-compose.yml ps && docker exec leitner-backend-api sh -c 'test -w /app/wwwroot/uploads && test -w /app/wwwroot/uploads/avatars && test -w /app/wwwroot/uploads/covers'"
 $VerifyArgs = @(
     "-n",
     "-T",

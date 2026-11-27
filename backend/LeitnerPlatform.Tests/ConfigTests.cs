@@ -360,5 +360,104 @@ namespace LeitnerPlatform.Tests
             Assert.NotNull(savedConfig);
             Assert.Equal("", savedConfig!.Value);
         }
+
+        [Fact]
+        public async Task ConfigController_GetConfigFeatures_RemoteHostWithForwardedProtoHttps_ShouldReturnHttpsEndpoints()
+        {
+            // Arrange
+            using var context = GetInMemoryDbContext();
+            await context.SystemConfigs.AddAsync(new SystemConfig
+            {
+                Key = "api_server",
+                Value = "http://10.0.2.2:8080/api/v1"
+            });
+            await context.SaveChangesAsync();
+
+            var controller = new ConfigController(context);
+            var httpContext = new DefaultHttpContext();
+            httpContext.Request.Scheme = "http";
+            httpContext.Request.Host = new HostString("api.rightlearn.ir");
+            httpContext.Request.Headers["X-Forwarded-Proto"] = "https";
+            controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
+
+            // Act
+            var result = await controller.GetConfigFeatures();
+
+            // Assert
+            var okResult = Assert.IsType<OkObjectResult>(result);
+            var endpoints = okResult.Value!.GetType().GetProperty("endpoints")?.GetValue(okResult.Value);
+            var apiServer = endpoints!.GetType().GetProperty("api_server")?.GetValue(endpoints) as string;
+            Assert.Equal("https://api.rightlearn.ir/api/v1", apiServer);
+        }
+
+        [Fact]
+        public async Task AdminController_UploadMediaImage_ValidPng_ShouldSaveAndReturnRelativeUrl()
+        {
+            // Arrange
+            using var context = GetInMemoryDbContext();
+            var mockEventBus = new Mock<IEventBus>();
+            var mockAudit = new Mock<IAuditLogService>();
+            var mockLogger = new Mock<ILogger<AdminController>>();
+
+            var controller = new AdminController(context, mockEventBus.Object, mockAudit.Object, mockLogger.Object);
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "admin_user") }, "TestAuth"))
+                }
+            };
+
+            var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00 };
+            using var stream = new System.IO.MemoryStream(pngBytes);
+            var file = new FormFile(stream, 0, pngBytes.Length, "file", "cover.png")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "image/png"
+            };
+
+            // Act
+            var result = await controller.UploadMediaImage(file, "covers");
+
+            // Assert
+            var okResult = Assert.IsType<OkObjectResult>(result);
+            var propType = okResult.Value!.GetType();
+            var url = propType.GetProperty("url")?.GetValue(okResult.Value) as string;
+
+            Assert.NotNull(url);
+            Assert.StartsWith("/uploads/covers/cover_", url);
+            Assert.EndsWith(".png", url);
+
+            var physicalPath = System.IO.Path.Combine(
+                System.IO.Directory.GetCurrentDirectory(),
+                "wwwroot",
+                url!.TrimStart('/').Replace('/', System.IO.Path.DirectorySeparatorChar));
+            Assert.True(System.IO.File.Exists(physicalPath));
+            try { System.IO.File.Delete(physicalPath); } catch { }
+        }
+
+        [Fact]
+        public async Task AdminController_UploadMediaImage_InvalidCategoryOrSpoofedContent_ShouldReturnBadRequest()
+        {
+            // Arrange
+            using var context = GetInMemoryDbContext();
+            var controller = new AdminController(
+                context,
+                new Mock<IEventBus>().Object,
+                new Mock<IAuditLogService>().Object,
+                new Mock<ILogger<AdminController>>().Object);
+
+            var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A };
+            using var validStream = new System.IO.MemoryStream(pngBytes);
+            var validFile = new FormFile(validStream, 0, pngBytes.Length, "file", "cover.png");
+            var badCategoryResult = await controller.UploadMediaImage(validFile, "../avatars");
+            Assert.IsType<BadRequestObjectResult>(badCategoryResult);
+
+            var fakeBytes = "not-really-a-png"u8.ToArray();
+            using var spoofStream = new System.IO.MemoryStream(fakeBytes);
+            var spoofFile = new FormFile(spoofStream, 0, fakeBytes.Length, "file", "spoof.png");
+            var spoofResult = await controller.UploadMediaImage(spoofFile, "covers");
+            Assert.IsType<BadRequestObjectResult>(spoofResult);
+        }
     }
 }

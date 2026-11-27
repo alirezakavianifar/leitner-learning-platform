@@ -8,6 +8,7 @@ import 'package:mobile_app/features/auth/presentation/bloc/auth_bloc.dart';
 import 'package:mobile_app/features/auth/presentation/bloc/auth_event.dart';
 import 'package:mobile_app/features/auth/presentation/bloc/auth_state.dart';
 import 'package:mobile_app/core/error/error_formatter.dart';
+import 'package:mobile_app/features/auth/presentation/widgets/user_avatar.dart';
 import 'home_hub_screen.dart';
 
 class ProfileCompletionScreen extends StatefulWidget {
@@ -221,18 +222,11 @@ class _ProfileCompletionScreenState extends State<ProfileCompletionScreen> {
                           child: Stack(
                             alignment: Alignment.bottomRight,
                             children: [
-                              CircleAvatar(
+                              UserAvatar(
                                 radius: 54,
+                                localFile: _pickedImage,
                                 backgroundColor: AppColors.surface,
-                                backgroundImage: _pickedImage != null
-                                    ? FileImage(_pickedImage!) as ImageProvider
-                                    : null,
-                                onBackgroundImageError: _pickedImage != null
-                                    ? (exception, stackTrace) {}
-                                    : null,
-                                child: _pickedImage == null
-                                    ? Icon(Icons.person, size: 54, color: AppColors.textSecondary)
-                                    : null,
+                                fallbackIconColor: AppColors.textSecondary,
                               ),
                               Container(
                                 padding: const EdgeInsets.all(6),

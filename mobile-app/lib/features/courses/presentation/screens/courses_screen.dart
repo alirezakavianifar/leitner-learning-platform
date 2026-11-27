@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -17,8 +16,8 @@ import 'package:mobile_app/features/courses/presentation/widgets/package_card.da
 import 'package:mobile_app/features/courses/presentation/widgets/package_details_modal.dart';
 import 'package:mobile_app/features/flashcards/presentation/screens/flashcard_study_screen.dart';
 import 'package:mobile_app/core/error/error_formatter.dart';
-import 'package:mobile_app/core/utils/image_url_resolver.dart';
 import 'package:mobile_app/core/utils/search_helper.dart';
+import 'package:mobile_app/core/widgets/cached_app_image.dart';
 
 class CoursesScreen extends StatefulWidget {
   final ValueNotifier<int>? tabNotifier;
@@ -652,8 +651,6 @@ class _CoursesScreenState extends State<CoursesScreen> with WidgetsBindingObserv
                   color: AppColors.primary,
                   backgroundColor: AppColors.surface,
                   onRefresh: () async {
-                    PaintingBinding.instance.imageCache.clear();
-                    PaintingBinding.instance.imageCache.clearLiveImages();
                     context.read<CoursesBloc>().add(LoadCoursesEvent());
                   },
                   child: CustomScrollView(
@@ -1354,37 +1351,17 @@ class _CoursesScreenState extends State<CoursesScreen> with WidgetsBindingObserv
   }
 
   Widget _buildCourseThumbnail(Course course, {BoxFit fit = BoxFit.contain}) {
-    final resolvedUrl = resolveImageUrl(course.imageUrl);
-    if (resolvedUrl != null && resolvedUrl.isNotEmpty) {
-      if (resolvedUrl.startsWith('http://') || resolvedUrl.startsWith('https://')) {
-        return Image.network(
-          resolvedUrl,
-          fit: fit,
-          alignment: Alignment.center,
-          errorBuilder: (_, __, ___) => _buildFallbackThumbnail(course),
-        );
-      } else if (resolvedUrl.startsWith('assets/')) {
-        return Image.asset(
-          resolvedUrl,
-          fit: fit,
-          alignment: Alignment.center,
-          errorBuilder: (_, __, ___) => _buildFallbackThumbnail(course),
-        );
-      } else if (!kIsWeb) {
-        try {
-          final file = File(resolvedUrl);
-          if (file.existsSync()) {
-            return Image.file(
-              file,
-              fit: fit,
-              alignment: Alignment.center,
-              errorBuilder: (_, __, ___) => _buildFallbackThumbnail(course),
-            );
-          }
-        } catch (_) {}
-      }
+    final fallback = _buildFallbackThumbnail(course);
+    if (course.imageUrl == null || course.imageUrl!.trim().isEmpty) {
+      return fallback;
     }
-    return _buildFallbackThumbnail(course);
+    return CachedAppImage(
+      imageUrl: course.imageUrl,
+      fit: fit,
+      alignment: Alignment.center,
+      placeholder: fallback,
+      errorWidget: fallback,
+    );
   }
 
   Widget _buildFallbackThumbnail(Course course) {

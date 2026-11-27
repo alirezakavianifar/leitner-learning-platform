@@ -121,6 +121,8 @@
     "field_price": "Price (Toman)",
     "field_category": "Category",
     "field_description": "Description",
+    "field_cover_image": "Course Cover Image (Upload or URL)",
+    "field_package_image": "Package Cover / Banner Image (Upload or URL)",
     "field_publish": "Publish Course",
     "field_download_url": "Secure SQLite Package Download URL",
     "field_file": "Select ZIP Package",
@@ -415,5 +417,16 @@
     "package_id_label": "Package ID:",
     "no_packages_hint": "No packages found. If you want to grant access to an individual course (e.g. English, Math), switch to the 'Single Course' tab above.",
     "no_courses_hint": "No courses found matching this criteria."
+  },
+  "media": {
+    "btn_upload": "Upload Image",
+    "btn_clear": "Clear",
+    "uploading": "Uploading...",
+    "upload_success": "Image uploaded and hosted permanently on server.",
+    "upload_failed": "Failed to upload image.",
+    "file_too_large": "Image size must not exceed 5MB.",
+    "http_warning": "Plain http:// external URLs are blocked by Android mobile security and may stop loading. Upload the image directly instead.",
+    "external_warning": "External third-party URLs may expire or block hotlinking over time. Uploading directly keeps images hosted reliably on your server.",
+    "preview_broken": "Preview failed to load. Check the URL or upload a local image file."
   }
 }

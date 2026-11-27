@@ -58,8 +58,9 @@ namespace LeitnerPlatform.API.Controllers.v1
             bool maintenanceMode = configs.TryGetValue("maintenance_mode", out var mVal) && bool.TryParse(mVal, out var mBool) && mBool;
             
             var request = HttpContext?.Request;
-            string defaultServer = request != null && request.Host.HasValue 
-                ? $"{request.Scheme}://{request.Host}/api/v1" 
+            string effectiveScheme = ResolveEffectiveScheme(request);
+            string defaultServer = request != null && request.Host.HasValue
+                ? $"{effectiveScheme}://{request.Host}/api/v1"
                 : "http://localhost:5217/api/v1";
 
             string apiServer = configs.TryGetValue("api_server", out var apiVal) && !string.IsNullOrWhiteSpace(apiVal) ? apiVal : defaultServer;
@@ -208,6 +209,27 @@ namespace LeitnerPlatform.API.Controllers.v1
                 announcements = announcements,
                 banners = banners
             });
+        }
+
+        private static string ResolveEffectiveScheme(Microsoft.AspNetCore.Http.HttpRequest? request)
+        {
+            if (request == null) return "http";
+
+            if (request.Headers.TryGetValue("X-Forwarded-Proto", out var protoHeader))
+            {
+                var proto = protoHeader.ToString().Split(',').FirstOrDefault()?.Trim().ToLowerInvariant();
+                if (proto == "https" || proto == "http")
+                {
+                    return proto;
+                }
+            }
+
+            if (request.Host.HasValue && request.Host.Host.Contains("rightlearn.ir", StringComparison.OrdinalIgnoreCase))
+            {
+                return "https";
+            }
+
+            return string.IsNullOrWhiteSpace(request.Scheme) ? "http" : request.Scheme;
         }
     }
 }

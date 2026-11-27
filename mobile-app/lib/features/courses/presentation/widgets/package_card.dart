@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_app/app/theme.dart';
 import 'package:mobile_app/core/localization/app_localizations.dart';
+import 'package:mobile_app/core/widgets/cached_app_image.dart';
 import 'package:mobile_app/features/courses/domain/entities/course_package.dart';
 import 'package:mobile_app/injection_container.dart';
 
@@ -85,13 +86,34 @@ class PackageCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                    child: Center(
-                      child: Icon(
-                        package.isPurchased ? Icons.verified : Icons.auto_awesome,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
+                    child: (package.imageUrl != null && package.imageUrl!.trim().isNotEmpty)
+                        ? CachedAppImage(
+                            imageUrl: package.imageUrl,
+                            width: 52,
+                            height: 52,
+                            fit: BoxFit.cover,
+                            placeholder: Center(
+                              child: Icon(
+                                package.isPurchased ? Icons.verified : Icons.auto_awesome,
+                                color: Colors.white,
+                                size: 24,
+                              ),
+                            ),
+                            errorWidget: Center(
+                              child: Icon(
+                                package.isPurchased ? Icons.verified : Icons.auto_awesome,
+                                color: Colors.white,
+                                size: 24,
+                              ),
+                            ),
+                          )
+                        : Center(
+                            child: Icon(
+                              package.isPurchased ? Icons.verified : Icons.auto_awesome,
+                              color: Colors.white,
+                              size: 24,
+                            ),
+                          ),
                   ),
                 ),
                 const SizedBox(width: 10),

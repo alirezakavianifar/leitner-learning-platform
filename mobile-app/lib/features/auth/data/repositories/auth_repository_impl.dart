@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:mobile_app/core/database/database_helper.dart';
 import 'package:mobile_app/core/error/exceptions.dart';
 import 'package:mobile_app/core/error/failures.dart';
+import 'package:mobile_app/core/services/image_cache_service.dart';
 import 'package:mobile_app/core/usecase/usecase.dart';
+import 'package:mobile_app/core/utils/image_url_resolver.dart';
 import 'package:mobile_app/features/auth/data/datasources/auth_local_data_source.dart';
 import 'package:mobile_app/features/auth/data/datasources/auth_remote_data_source.dart';
 import 'package:mobile_app/features/auth/domain/entities/user.dart';
@@ -14,11 +17,13 @@ class AuthRepositoryImpl implements AuthRepository {
   final AuthRemoteDataSource remoteDataSource;
   final AuthLocalDataSource localDataSource;
   final DatabaseHelper databaseHelper;
+  final ImageCacheService? imageCacheService;
 
   AuthRepositoryImpl({
     required this.remoteDataSource,
     required this.localDataSource,
     required this.databaseHelper,
+    this.imageCacheService,
   });
 
   @override
@@ -93,7 +98,9 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<Either<Failure, User>> getProfile() async {
     try {
-      final profile = await remoteDataSource.getProfile();
+      User profile = await remoteDataSource.getProfile();
+      profile = await _flushPendingAvatarUpload(profile);
+
       await databaseHelper.switchUser(profile.id);
       await localDataSource.cacheUserProfile(
         id: profile.id,
@@ -105,6 +112,12 @@ class AuthRepositoryImpl implements AuthRepository {
         createdAt: profile.createdAt,
         profilePictureUrl: profile.profilePictureUrl,
       );
+
+      final pendingPath = await localDataSource.getPendingAvatarPath();
+      if (profile.profilePictureUrl == null && pendingPath == null) {
+        await localDataSource.cacheAvatarPath(null);
+      }
+
       return Right(profile);
     } on ServerException catch (e) {
       if (e.errorCode != 'UNAUTHORIZED' && e.errorCode != 'INVALID_TOKEN' && e.errorCode != 'SESSION_EXPIRED') {
@@ -135,19 +148,35 @@ class AuthRepositoryImpl implements AuthRepository {
   }) async {
     try {
       String? remoteAvatarUrl;
-      if (profilePicture != null) {
-        try {
-          remoteAvatarUrl = await remoteDataSource.uploadAvatar(profilePicture);
-        } catch (_) {
-          // Continue updating other profile fields even if avatar upload fails (e.g. offline)
-        }
+      File? persistedLocalAvatar;
+      bool queuedOfflineAvatar = false;
 
+      if (profilePicture != null) {
         try {
           final appDir = await getApplicationDocumentsDirectory();
           final fileName = 'profile_avatar_${DateTime.now().millisecondsSinceEpoch}${p.extension(profilePicture.path)}';
-          final savedFile = await profilePicture.copy(p.join(appDir.path, fileName));
-          await localDataSource.cacheAvatarPath(savedFile.path);
-        } catch (_) {}
+          persistedLocalAvatar = await profilePicture.copy(p.join(appDir.path, fileName));
+          await localDataSource.cacheAvatarPath(persistedLocalAvatar.path);
+        } catch (_) {
+          persistedLocalAvatar = profilePicture;
+        }
+
+        try {
+          remoteAvatarUrl = await remoteDataSource.uploadAvatar(persistedLocalAvatar);
+          await localDataSource.cachePendingAvatarPath(null);
+          final resolved = resolveImageUrl(remoteAvatarUrl);
+          if (resolved != null && imageCacheService != null) {
+            await imageCacheService!.seedFromFile(resolved, persistedLocalAvatar);
+          }
+        } on NetworkException {
+          // True connectivity outage: keep pending local upload to flush when online
+          await localDataSource.cachePendingAvatarPath(persistedLocalAvatar.path);
+          queuedOfflineAvatar = true;
+        } on ServerException catch (e) {
+          // Server rejected or failed the avatar upload (e.g. HTTP 4xx/5xx):
+          // surface immediately instead of showing an ephemeral unsaved photo.
+          return Left(ServerFailure(e.message, errorCode: e.errorCode));
+        }
       }
 
       final profile = await remoteDataSource.updateProfile(
@@ -169,6 +198,10 @@ class AuthRepositoryImpl implements AuthRepository {
         profilePictureUrl: finalAvatarUrl,
       );
 
+      if (!queuedOfflineAvatar && remoteAvatarUrl != null) {
+        await localDataSource.cachePendingAvatarPath(null);
+      }
+
       await databaseHelper.switchUser(updatedProfile.id);
       await localDataSource.cacheUserProfile(
         id: updatedProfile.id,
@@ -186,6 +219,44 @@ class AuthRepositoryImpl implements AuthRepository {
       return Left(ServerFailure(e.message, errorCode: e.errorCode));
     } catch (e) {
       return Left(ServerFailure(e.toString()));
+    }
+  }
+
+  Future<User> _flushPendingAvatarUpload(User profile) async {
+    final pendingPath = await localDataSource.getPendingAvatarPath();
+    if (pendingPath == null) return profile;
+
+    final file = File(pendingPath);
+    if (!await file.exists()) {
+      await localDataSource.cachePendingAvatarPath(null);
+      return profile;
+    }
+
+    try {
+      final uploadedUrl = await remoteDataSource.uploadAvatar(file);
+      await localDataSource.cachePendingAvatarPath(null);
+      await localDataSource.cacheAvatarPath(file.path);
+      final resolved = resolveImageUrl(uploadedUrl);
+      if (resolved != null && imageCacheService != null) {
+        await imageCacheService!.seedFromFile(resolved, file);
+      }
+      return User(
+        id: profile.id,
+        username: profile.username,
+        mobileNumber: profile.mobileNumber,
+        interests: profile.interests,
+        educationalField: profile.educationalField,
+        educationalLevel: profile.educationalLevel,
+        createdAt: profile.createdAt,
+        profilePictureUrl: uploadedUrl,
+      );
+    } on NetworkException {
+      // Keep queued until connectivity stabilizes
+      return profile;
+    } on ServerException {
+      return profile;
+    } catch (_) {
+      return profile;
     }
   }
 

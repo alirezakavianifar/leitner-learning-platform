@@ -13,6 +13,7 @@ import 'core/services/storage_service.dart';
 import 'core/services/payment_provider.dart';
 import 'core/services/backup_service.dart';
 import 'core/services/deep_link_service.dart';
+import 'core/services/image_cache_service.dart';
 import 'core/services/local_notification_service.dart';
 import 'core/services/review_notification_scheduler.dart';
 import 'features/auth/data/datasources/auth_local_data_source.dart';
@@ -141,6 +142,12 @@ Future<void> init({
   sl.registerSingleton<Dio>(dioInstance);
   sl.registerSingleton<DioClient>(dioClient);
 
+  final imageCacheService = ImageCacheService();
+  if (!kIsWeb) {
+    await imageCacheService.init();
+  }
+  sl.registerSingleton<ImageCacheService>(imageCacheService);
+
   final deepLinkService = DeepLinkService();
   sl.registerSingleton<DeepLinkService>(deepLinkService);
   if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
@@ -222,6 +229,7 @@ Future<void> init({
       remoteDataSource: sl(),
       localDataSource: sl(),
       databaseHelper: sl(),
+      imageCacheService: sl(),
     ),
   );
 

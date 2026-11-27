@@ -65,10 +65,16 @@ class ConfigRepositoryImpl implements ConfigRepository {
 
   void _applySafeBaseUrl(String newApiServer) {
     final newBase = newApiServer.toLowerCase().trim();
+    final currentBase = dioClient.dio.options.baseUrl.toLowerCase().trim();
 
     final newIsLoopback = newBase.contains('localhost') ||
                           newBase.contains('10.0.2.2') ||
                           newBase.contains('127.0.0.1');
+
+    // Never allow remote config to downgrade an HTTPS API base URL to cleartext HTTP
+    if (currentBase.startsWith('https://') && newBase.startsWith('http://')) {
+      return;
+    }
 
     // Never let a loopback address from remote config override mobile endpoints
     if (!newIsLoopback && (newBase.startsWith('http://') || newBase.startsWith('https://'))) {

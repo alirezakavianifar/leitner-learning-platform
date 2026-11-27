@@ -5,7 +5,9 @@ import { api } from '../../services/api';
 import type { Course, CoursePackage, AdminModule } from '../../types';
 import { useToast } from '../../components/ToastContext';
 import { QuickGrantModal } from '../../components/QuickGrantModal';
+import { ImageUploadField } from '../../components/ImageUploadField';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import { resolveAdminAssetUrl } from '../../utils/imageUrl';
 
 export const CoursesView: React.FC = () => {
   const { t } = useTranslation();
@@ -502,7 +504,7 @@ export const CoursesView: React.FC = () => {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                             {course.image_url && (
                               <img
-                                src={course.image_url}
+                                src={resolveAdminAssetUrl(course.image_url)}
                                 alt="thumb"
                                 style={{ width: '38px', height: '38px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--border-color)', flexShrink: 0 }}
                                 onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
@@ -783,7 +785,7 @@ export const CoursesView: React.FC = () => {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                             {pkg.image_url && (
                               <img
-                                src={pkg.image_url}
+                                src={resolveAdminAssetUrl(pkg.image_url)}
                                 alt="pkg thumb"
                                 style={{ width: '38px', height: '38px', objectFit: 'cover', borderRadius: '6px', border: '1px solid var(--border-color)', flexShrink: 0 }}
                                 onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
@@ -996,25 +998,14 @@ export const CoursesView: React.FC = () => {
                     </select>
                   </div>
                 </div>
-                <div className="form-group">
-                  <label>{t('banners.field_image', 'Image / Cover URL')}</label>
-                  <input
-                    type="url"
-                    value={imageUrl}
-                    onChange={(e) => setImageUrl(e.target.value)}
-                    placeholder="https://... (banner or cover image URL)"
-                  />
-                  {imageUrl.trim() && (
-                    <div style={{ marginTop: '8px' }}>
-                      <img
-                        src={imageUrl.trim()}
-                        alt="Preview"
-                        style={{ maxHeight: '80px', borderRadius: '6px', border: '1px solid var(--border-color)', objectFit: 'cover' }}
-                        onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
-                      />
-                    </div>
-                  )}
-                </div>
+                <ImageUploadField
+                  label={t('courses.field_cover_image', 'Course Cover Image (Upload or URL)')}
+                  value={imageUrl}
+                  onChange={setImageUrl}
+                  category="covers"
+                  placeholder="/uploads/covers/... or https://..."
+                  previewMaxHeight="80px"
+                />
                 <div className="form-group" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
                   <div>
                     <label>{t('courses.field_price')}</label>
@@ -1205,25 +1196,14 @@ export const CoursesView: React.FC = () => {
                     placeholder="مثلا: زبان‌های خارجی"
                   />
                 </div>
-                <div className="form-group">
-                  <label>تصویر بنر / کاور پکیج (URL)</label>
-                  <input
-                    type="url"
-                    value={pkgImageUrl}
-                    onChange={(e) => setPkgImageUrl(e.target.value)}
-                    placeholder="https://... (آدرس مستقیم تصویر بنر)"
-                  />
-                  {pkgImageUrl.trim() && (
-                    <div style={{ marginTop: '8px' }}>
-                      <img
-                        src={pkgImageUrl.trim()}
-                        alt="Preview"
-                        style={{ maxHeight: '80px', borderRadius: '6px', border: '1px solid var(--border-color)', objectFit: 'cover' }}
-                        onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
-                      />
-                    </div>
-                  )}
-                </div>
+                <ImageUploadField
+                  label={t('courses.field_package_image', 'تصویر بنر / کاور پکیج (آپلود یا URL)')}
+                  value={pkgImageUrl}
+                  onChange={setPkgImageUrl}
+                  category="packages"
+                  placeholder="/uploads/packages/... or https://..."
+                  previewMaxHeight="80px"
+                />
 
                 {/* Course Selection Checklist */}
                 <div className="form-group">

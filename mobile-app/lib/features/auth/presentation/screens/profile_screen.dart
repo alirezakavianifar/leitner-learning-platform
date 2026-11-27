@@ -9,7 +9,8 @@ import 'package:mobile_app/features/auth/presentation/bloc/auth_bloc.dart';
 import 'package:mobile_app/features/auth/presentation/bloc/auth_event.dart';
 import 'package:mobile_app/features/auth/presentation/bloc/auth_state.dart';
 import 'package:mobile_app/core/error/error_formatter.dart';
-import 'package:mobile_app/core/utils/image_url_resolver.dart';
+import 'package:mobile_app/features/auth/data/datasources/auth_local_data_source.dart';
+import 'package:mobile_app/features/auth/presentation/widgets/user_avatar.dart';
 import 'package:mobile_app/injection_container.dart' as di;
 
 class ProfileScreen extends StatefulWidget {
@@ -28,6 +29,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _isSavingProfile = false;
   File? _pickedImage;
   String? _savedAvatarPath; // local file path of previously saved avatar
+  String? _pendingAvatarPath; // queued offline avatar path awaiting upload
   String? _profilePictureUrl; // remote URL of saved avatar
 
   final List<Map<String, String>> _interestsOptions = const [
@@ -70,12 +72,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _loadProfile() async {
     final prefs = di.sl<SharedPreferences>();
-    final rawAvatarPath = prefs.getString('user_avatar_path');
+    final localDs = di.sl.isRegistered<AuthLocalDataSource>() ? di.sl<AuthLocalDataSource>() : null;
     String? validAvatarPath;
-    if (rawAvatarPath != null && rawAvatarPath.isNotEmpty && File(rawAvatarPath).existsSync()) {
-      validAvatarPath = rawAvatarPath;
+    String? pendingAvatarPath;
+
+    if (localDs != null) {
+      validAvatarPath = await localDs.getCachedAvatarPath();
+      pendingAvatarPath = await localDs.getPendingAvatarPath();
+    } else {
+      final rawAvatarPath = prefs.getString('user_avatar_path');
+      if (rawAvatarPath != null && rawAvatarPath.isNotEmpty && File(rawAvatarPath).existsSync()) {
+        validAvatarPath = rawAvatarPath;
+      }
     }
 
+    if (!mounted) return;
     setState(() {
       _usernameController.text = prefs.getString('user_username') ?? '';
       _mobileNumber = prefs.getString('user_mobile_number') ?? '';
@@ -86,6 +97,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       const validLevels = ['Student', 'High School Diploma', 'Associate Degree', "Bachelor's", "Master's", 'PhD & Above'];
       _educationalLevel = validLevels.contains(savedLevel) ? savedLevel : 'Student';
       _savedAvatarPath = validAvatarPath;
+      _pendingAvatarPath = pendingAvatarPath;
       _profilePictureUrl = prefs.getString('user_profile_picture_url');
     });
   }
@@ -245,33 +257,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   onTap: _isSavingProfile ? null : _pickImage,
                   child: Builder(
                     builder: (context) {
-                      ImageProvider? avatarProvider;
+                      File? localAvatarFile;
                       if (_pickedImage != null) {
-                        avatarProvider = FileImage(_pickedImage!);
-                      } else if (_savedAvatarPath != null && File(_savedAvatarPath!).existsSync()) {
-                        avatarProvider = FileImage(File(_savedAvatarPath!));
-                      } else if (_profilePictureUrl != null && _profilePictureUrl!.trim().isNotEmpty) {
-                        final resolved = resolveImageUrl(_profilePictureUrl);
-                        if (resolved != null) {
-                          avatarProvider = NetworkImage(resolved);
-                        }
+                        localAvatarFile = _pickedImage;
+                      } else if (_pendingAvatarPath != null && File(_pendingAvatarPath!).existsSync()) {
+                        localAvatarFile = File(_pendingAvatarPath!);
+                      } else if ((_profilePictureUrl == null || _profilePictureUrl!.trim().isEmpty) &&
+                          _savedAvatarPath != null &&
+                          File(_savedAvatarPath!).existsSync()) {
+                        localAvatarFile = File(_savedAvatarPath!);
                       }
 
                       return Stack(
                         alignment: Alignment.bottomRight,
                         children: [
-                          CircleAvatar(
+                          UserAvatar(
                             radius: 54,
+                            imageUrl: _profilePictureUrl,
+                            localFile: localAvatarFile,
                             backgroundColor: AppColors.surface,
-                            backgroundImage: avatarProvider,
-                            onBackgroundImageError: avatarProvider != null
-                                ? (exception, stackTrace) {
-                                    // Handle image load failure gracefully without throwing or leaving blank UI
-                                  }
-                                : null,
-                            child: avatarProvider == null
-                                ? Icon(Icons.person, size: 54, color: AppColors.textSecondary)
-                                : null,
+                            fallbackIconColor: AppColors.textSecondary,
                           ),
                           Container(
                             padding: const EdgeInsets.all(6),

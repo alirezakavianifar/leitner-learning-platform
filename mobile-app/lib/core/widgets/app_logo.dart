@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:mobile_app/app/theme.dart';
 import 'package:mobile_app/core/constants/app_icon_sizes.dart';
 import 'package:mobile_app/core/utils/image_url_resolver.dart';
+import 'package:mobile_app/core/widgets/cached_app_image.dart';
 import 'package:mobile_app/features/config/presentation/bloc/config_bloc.dart';
 import 'package:mobile_app/features/config/presentation/bloc/config_state.dart';
 
@@ -35,30 +36,27 @@ class AppLogo extends StatelessWidget {
         Widget imageWidget;
         if (resolvedUrl != null &&
             (resolvedUrl.startsWith('http://') || resolvedUrl.startsWith('https://'))) {
-          imageWidget = Image.network(
-            resolvedUrl,
+          imageWidget = CachedAppImage(
+            imageUrl: resolvedUrl,
             width: effectiveSize,
             height: effectiveSize,
             fit: fit,
-            errorBuilder: (context, error, stackTrace) => _buildFallbackAsset(effectiveSize),
-            loadingBuilder: (context, child, loadingProgress) {
-              if (loadingProgress == null) return child;
-              return Container(
-                width: effectiveSize,
-                height: effectiveSize,
-                color: AppColors.primary.withOpacity(0.1),
-                child: Center(
-                  child: SizedBox(
-                    width: effectiveSize * 0.3,
-                    height: effectiveSize * 0.3,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.0,
-                      valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
-                    ),
+            placeholder: Container(
+              width: effectiveSize,
+              height: effectiveSize,
+              color: AppColors.primary.withOpacity(0.1),
+              child: Center(
+                child: SizedBox(
+                  width: effectiveSize * 0.3,
+                  height: effectiveSize * 0.3,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.0,
+                    valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
                   ),
                 ),
-              );
-            },
+              ),
+            ),
+            errorWidget: _buildFallbackAsset(effectiveSize),
           );
         } else {
           imageWidget = _buildFallbackAsset(effectiveSize);

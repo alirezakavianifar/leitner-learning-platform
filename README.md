@@ -77,7 +77,7 @@ The Leitner Learning Platform is designed around the classic Leitner flashcard s
     *   *Multiple-Choice Questions (MCQ):* Cards support 4-option multiple-choice questions authored via dedicated columns (`firstoption` / `first option` ... `fourthoption` / `fourth option`, `option1` .. `option4`), comma/semicolon/newline-delimited lists, or JSON lists (`options`). Column names are automatically normalized across whitespace and punctuation, and literal `'NULL'` values are sanitized. Options render on the front as interactive selectable tiles and reset cleanly when switching cards.
     *   *BiDi Text Directionality:* Question, answer, and choice text dynamically resolve directionality based on content (`detectTextDirection`), preventing punctuation transposition (e.g. English terminal periods appearing on the visual left in Persian RTL mode).
     *   *Conditional Media Rendering:* If a card has no image, audio, or options, those sections must be hidden completely and not render or reserve empty layout space.
-*   **Profile Management & Cloud Avatars:** User can upload and customize their profile avatar (PNG, JPG, WEBP) which is automatically uploaded to the server (`POST /api/v1/user/avatar`) and persists across devices, logouts, session refreshes, and app reinstallations with resilient offline caching and graceful fallback. User can edit profile metadata (username, interests, educational field, educational level) while the mobile number field remains strictly read-only.
+*   **Profile Management & Cloud Avatars:** User can upload and customize their profile avatar (PNG, JPG, WEBP) which is automatically uploaded to the server (`POST /api/v1/user/avatar`), stored inside the permission-initialized `uploadsdata` volume (`/app/wwwroot/uploads/avatars`), cached persistently on device disk (`ImageCacheService` / `CachedAppImage`), and queued for automatic upload sync if chosen while offline. User can edit profile metadata (username, interests, educational field, educational level) while the mobile number field remains strictly read-only.
 *   **Logout Confirmation:** A modal confirmation dialog is displayed before executing a logout to prevent accidental progress loss.
 *   **Badge Count Indicators:**
     *   The *Today's Cards* button/icon displays a badge count showing today's pending review count.
@@ -129,7 +129,7 @@ The Leitner Learning Platform is designed around the classic Leitner flashcard s
     *   *Gold:* Finished Cards
 *   **Banner Rotation & Management:** Displays a carousel of up to 5 banners on the main dashboard, rotating automatically every 4 seconds. Banners refresh from the server once every 24 hours.
 *   **Banner Deep-Linking & In-App Routing:** Carousel banners support both external URLs (`https://...`) and rich internal in-app navigation routes (`course://<course_id>`, `package://<package_id>`, `tab://courses`, `tab://my_courses`, `tab://reviews`). Tapping an internal link navigates the user directly to the targeted course/package details inside the app.
-*   **Course & Package Banner/Cover Images:** Courses and Course Packages support custom cover/banner image URLs (`image_url`) manageable directly through the Admin Panel and rendered in the mobile catalog and details modal with fallback gradients.
+*   **Course, Package & Promotional Banner Media Hosting:** Course covers, package covers, and promotional banners can be uploaded directly from the Admin Panel (`POST /api/v1/admin/uploads/image` supporting `covers`, `packages`, and `banners` categories under `/app/wwwroot/uploads/`) or supplied via URL, and are cached persistently on mobile device storage via `ImageCacheService` + `CachedAppImage` with automatic HTTPS scheme preservation (`ForwardedHeaders` over Docker bridges).
 *   **Notification Ordering:** Inside the notification center, the latest notifications must appear at the top of the list.
 *   **Top Notification Bar Review Alerts & Reminders:** Background scheduled local notifications informing users in their phone's top status notification bar when Leitner cards become due for review (even when outside the app) and daily study reminders scheduled by default at 9:00 AM Iran local time with in-app toggle controls and custom time picking in Settings.
 *   **Flashcard Report System:** Users submit feedback storing User ID, Course ID/title, Card number, Report text, and Timestamp.
@@ -175,7 +175,7 @@ docker compose -f deployment/docker-compose.yml --env-file .env up -d --build
 This commands builds the backend and admin panel containers and boots the following:
 *   **PostgreSQL 16 DB** listening on port `5432` (persistent data mapped to host volume `pgdata`).
 *   **Redis 7 Cache & Event Bus** listening on port `6379`.
-*   **Backend API (.NET 8)** listening on host port `8080`.
+*   **Backend API (.NET 8)** listening on host port `8080` (persisting courses and uploaded images across restarts in `coursesdata` and `uploadsdata` Docker volumes initialized with `$APP_UID` write permissions via `volumes-init`).
 *   **Web Admin Panel** served on host port `3000`.
 *   **Background Worker (Hangfire)** processing background synchronization and database cleanup jobs in the background.
 

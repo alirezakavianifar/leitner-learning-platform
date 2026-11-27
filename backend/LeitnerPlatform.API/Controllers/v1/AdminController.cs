@@ -948,6 +948,7 @@ namespace LeitnerPlatform.API.Controllers.v1
             }
 
             var beforeJson = JsonSerializer.Serialize(banner);
+            var previousImageUrl = banner.ImageUrl;
             banner.ImageUrl = input.ImageUrl;
             banner.LinkUrl = input.LinkUrl;
             banner.DisplayOrder = input.DisplayOrder;
@@ -955,6 +956,11 @@ namespace LeitnerPlatform.API.Controllers.v1
 
             _context.Entry(banner).State = EntityState.Modified;
             await _context.SaveChangesAsync();
+
+            if (!string.Equals(previousImageUrl, banner.ImageUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                await TryDeleteOrphanedUploadFileAsync(previousImageUrl);
+            }
 
             var afterJson = JsonSerializer.Serialize(banner);
             await _auditLogService.LogActionAsync(GetAdminUsername(), "UPDATE_BANNER", $"Banner:{id}", beforeJson, afterJson);
@@ -972,8 +978,11 @@ namespace LeitnerPlatform.API.Controllers.v1
             }
 
             var beforeJson = JsonSerializer.Serialize(banner);
+            var previousImageUrl = banner.ImageUrl;
             _context.Banners.Remove(banner);
             await _context.SaveChangesAsync();
+
+            await TryDeleteOrphanedUploadFileAsync(previousImageUrl);
 
             await _auditLogService.LogActionAsync(GetAdminUsername(), "DELETE_BANNER", $"Banner:{id}", beforeJson, null);
 
@@ -1695,6 +1704,7 @@ namespace LeitnerPlatform.API.Controllers.v1
             }
 
             var beforeJson = JsonSerializer.Serialize(course);
+            var previousImageUrl = course.ImageUrl;
 
             course.Title = input.Title ?? course.Title;
             course.Description = input.Description ?? course.Description;
@@ -1715,6 +1725,11 @@ namespace LeitnerPlatform.API.Controllers.v1
 
             _context.Entry(course).State = EntityState.Modified;
             await _context.SaveChangesAsync();
+
+            if (!string.Equals(previousImageUrl, course.ImageUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                await TryDeleteOrphanedUploadFileAsync(previousImageUrl);
+            }
 
             var afterJson = JsonSerializer.Serialize(course);
             await _auditLogService.LogActionAsync(
@@ -1836,8 +1851,11 @@ namespace LeitnerPlatform.API.Controllers.v1
                 Console.WriteLine($"Warning: Failed to delete physical course ZIP file. Error: {ex.Message}");
             }
 
+            var previousImageUrl = course.ImageUrl;
             _context.Courses.Remove(course);
             await _context.SaveChangesAsync();
+
+            await TryDeleteOrphanedUploadFileAsync(previousImageUrl);
 
             await _auditLogService.LogActionAsync(
                 GetAdminUsername(),
@@ -1907,6 +1925,154 @@ namespace LeitnerPlatform.API.Controllers.v1
             );
 
             return Ok(new { success = true, message = "System configuration updated successfully." });
+        }
+
+        private static readonly string[] AllowedMediaCategories = { "covers", "packages", "banners" };
+
+        [HttpPost("uploads/image")]
+        [RequestSizeLimit(10_000_000)] // 10MB limit
+        public async Task<IActionResult> UploadMediaImage([FromForm] IFormFile file, [FromQuery] string? category = null)
+        {
+            if (file == null || file.Length == 0)
+            {
+                return BadRequest(new { success = false, message = "No image file uploaded." });
+            }
+
+            if (string.IsNullOrWhiteSpace(category) &&
+                HttpContext?.Request?.HasFormContentType == true &&
+                HttpContext.Request.Form.TryGetValue("category", out var formCategory))
+            {
+                category = formCategory.ToString();
+            }
+
+            var normalizedCategory = string.IsNullOrWhiteSpace(category)
+                ? "covers"
+                : category.Trim().ToLowerInvariant();
+
+            if (!AllowedMediaCategories.Contains(normalizedCategory))
+            {
+                return BadRequest(new { success = false, message = "Invalid media category. Allowed values: covers, packages, banners." });
+            }
+
+            var allowedExtensions = new[] { ".png", ".jpg", ".jpeg", ".webp" };
+            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+            if (!allowedExtensions.Contains(ext))
+            {
+                return BadRequest(new { success = false, message = "Invalid file type. Allowed formats: PNG, JPG, WEBP." });
+            }
+
+            if (file.Length > 5 * 1024 * 1024)
+            {
+                return BadRequest(new { success = false, message = "File size exceeds the 5MB limit." });
+            }
+
+            if (!await HasValidMediaSignatureAsync(file, ext))
+            {
+                return BadRequest(new { success = false, message = "Invalid or corrupted image file content." });
+            }
+
+            try
+            {
+                var wwwrootPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+                var targetDir = Path.Combine(wwwrootPath, "uploads", normalizedCategory);
+                if (!Directory.Exists(targetDir))
+                {
+                    Directory.CreateDirectory(targetDir);
+                }
+
+                var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var uniqueSuffix = Guid.NewGuid().ToString("N").Substring(0, 8);
+                var prefix = normalizedCategory.TrimEnd('s');
+                var fileName = $"{prefix}_{timestamp}_{uniqueSuffix}{ext}";
+                var targetPath = Path.Combine(targetDir, fileName);
+
+                using (var stream = new FileStream(targetPath, FileMode.Create))
+                {
+                    await file.CopyToAsync(stream);
+                }
+
+                var relativeUrl = $"/uploads/{normalizedCategory}/{fileName}";
+
+                await _auditLogService.LogActionAsync(
+                    GetAdminUsername(),
+                    "UPLOAD_MEDIA_IMAGE",
+                    $"Media:{normalizedCategory}/{fileName}",
+                    null,
+                    relativeUrl
+                );
+
+                return Ok(new
+                {
+                    success = true,
+                    url = relativeUrl,
+                    category = normalizedCategory,
+                    message = "Image uploaded successfully."
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to upload media image for category {Category}", normalizedCategory);
+                return StatusCode(500, new { success = false, message = $"Failed to save image: {ex.Message}" });
+            }
+        }
+
+        private static async Task<bool> HasValidMediaSignatureAsync(IFormFile file, string ext)
+        {
+            var header = new byte[12];
+            using var stream = file.OpenReadStream();
+            var read = await stream.ReadAsync(header.AsMemory(0, header.Length));
+            if (read < 3) return false;
+
+            return ext switch
+            {
+                ".png" => read >= 4 && header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47,
+                ".jpg" or ".jpeg" => header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF,
+                ".webp" => read >= 12
+                    && header[0] == 0x52 && header[1] == 0x49 && header[2] == 0x46 && header[3] == 0x46
+                    && header[8] == 0x57 && header[9] == 0x45 && header[10] == 0x42 && header[11] == 0x50,
+                _ => false
+            };
+        }
+
+        private async Task TryDeleteOrphanedUploadFileAsync(string? imageUrl)
+        {
+            if (string.IsNullOrWhiteSpace(imageUrl))
+            {
+                return;
+            }
+
+            var normalized = imageUrl.Trim();
+            var managedPrefixes = new[] { "/uploads/covers/", "/uploads/packages/", "/uploads/banners/" };
+            if (!managedPrefixes.Any(prefix => normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            var stillReferenced =
+                await _context.Courses.AnyAsync(c => c.ImageUrl == normalized) ||
+                await _context.CoursePackages.AnyAsync(p => p.ImageUrl == normalized) ||
+                await _context.Banners.AnyAsync(b => b.ImageUrl == normalized);
+
+            if (stillReferenced)
+            {
+                return;
+            }
+
+            try
+            {
+                var wwwrootPath = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+                var uploadsRootFull = Path.GetFullPath(Path.Combine(wwwrootPath, "uploads")).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                var relativePart = normalized.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+                var candidateFull = Path.GetFullPath(Path.Combine(wwwrootPath, relativePart));
+                if (candidateFull.StartsWith(uploadsRootFull, StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(candidateFull))
+                {
+                    System.IO.File.Delete(candidateFull);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to delete orphaned uploaded image {ImageUrl}", normalized);
+            }
         }
 
         [HttpPost("config/upload-logo")]
@@ -2208,6 +2374,7 @@ namespace LeitnerPlatform.API.Controllers.v1
             };
             var beforeJson = JsonSerializer.Serialize(beforeSnapshot);
 
+            var previousImageUrl = package.ImageUrl;
             if (!string.IsNullOrWhiteSpace(input.Title)) package.Title = input.Title.Trim();
             if (input.Description != null) package.Description = input.Description;
             if (input.Category != null) package.Category = input.Category;
@@ -2274,6 +2441,11 @@ namespace LeitnerPlatform.API.Controllers.v1
             }
 
             await _context.SaveChangesAsync();
+
+            if (!string.Equals(previousImageUrl, package.ImageUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                await TryDeleteOrphanedUploadFileAsync(previousImageUrl);
+            }
 
             var afterSnapshot = new
             {

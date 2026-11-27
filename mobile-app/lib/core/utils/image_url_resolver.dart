@@ -41,11 +41,18 @@ String? resolveImageUrl(String? rawUrl) {
     resolved = '$serverBase$cleanPath';
   }
 
-  // Handle Android emulator localhost translation
+  // Handle Android emulator localhost translation & HTTPS upgrade for production domains
   if (!kIsWeb && Platform.isAndroid && resolved.contains('localhost')) {
     resolved = resolved.replaceAll('localhost', '10.0.2.2');
   } else if (!kIsWeb && Platform.isWindows && resolved.contains('10.0.2.2')) {
     resolved = resolved.replaceAll('10.0.2.2', 'localhost');
+  }
+
+  if (resolved.startsWith('http://')) {
+    final uri = Uri.tryParse(resolved);
+    if (uri != null && uri.host.toLowerCase().contains('rightlearn.ir')) {
+      resolved = uri.replace(scheme: 'https').toString();
+    }
   }
 
   return resolved;

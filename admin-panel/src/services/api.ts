@@ -464,6 +464,18 @@ export const api = {
         body: formData
       });
     },
+    uploadImage: (file: File, category: 'covers' | 'packages' | 'banners' = 'covers') => {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('category', category);
+      return request<{ success: boolean; url: string; category: string; message: string }>(
+        `/admin/uploads/image?category=${encodeURIComponent(category)}`,
+        {
+          method: 'POST',
+          body: formData
+        }
+      );
+    },
     resetAppLogo: () => request<{ success: boolean; message: string }>('/admin/config/reset-logo', {
       method: 'POST'
     }),

@@ -25,7 +25,7 @@ import 'package:mobile_app/features/flashcards/domain/entities/flashcard.dart';
 import 'package:mobile_app/features/flashcards/presentation/screens/flashcard_study_screen.dart';
 import 'package:mobile_app/features/courses/presentation/widgets/lesson_stage_pot.dart';
 import 'package:mobile_app/core/utils/scroll_physics.dart';
-import 'package:mobile_app/core/utils/image_url_resolver.dart';
+import 'package:mobile_app/core/widgets/cached_app_image.dart';
 
 class DashboardScreen extends StatefulWidget {
   final Function(int) onTabChange;
@@ -398,8 +398,6 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   }
 
   Future<void> _onRefresh() async {
-    PaintingBinding.instance.imageCache.clear();
-    PaintingBinding.instance.imageCache.clearLiveImages();
     await _loadProfile();
     await _loadStats();
     await _loadBanners(force: true);
@@ -674,7 +672,6 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
 
                 if (isRealBanner) {
                   final realBanner = banner as entity.Banner;
-                  final resolvedBannerUrl = resolveImageUrl(realBanner.imageUrl) ?? realBanner.imageUrl;
                   return GestureDetector(
                     onTap: () {
                       if (realBanner.linkUrl != null && realBanner.linkUrl!.isNotEmpty) {
@@ -685,23 +682,23 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                       decoration: BoxDecoration(
                         color: AppColors.surface,
                       ),
-                      child: Image.network(
-                        resolvedBannerUrl,
+                      child: CachedAppImage(
+                        imageUrl: realBanner.imageUrl,
+                        width: double.infinity,
+                        height: double.infinity,
                         fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) {
-                          return Container(
-                            color: AppColors.surface,
-                            alignment: Alignment.center,
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.broken_image, color: AppColors.textSecondary, size: 28),
-                                const SizedBox(height: 4),
-                                Text(loc.failedLoadBanner, style: TextStyle(color: AppColors.textSecondary, fontSize: 10)),
-                              ],
-                            ),
-                          );
-                        },
+                        errorWidget: Container(
+                          color: AppColors.surface,
+                          alignment: Alignment.center,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.broken_image, color: AppColors.textSecondary, size: 28),
+                              const SizedBox(height: 4),
+                              Text(loc.failedLoadBanner, style: TextStyle(color: AppColors.textSecondary, fontSize: 10)),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   );

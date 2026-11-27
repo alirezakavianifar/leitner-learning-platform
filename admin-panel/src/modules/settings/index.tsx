@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../../services/api';
 import type { AdminModule } from '../../types';
 import { useToast } from '../../components/ToastContext';
+import { resolveAdminAssetUrl } from '../../utils/imageUrl';
 
 export const SettingsView: React.FC = () => {
   const { t } = useTranslation();
@@ -408,13 +409,7 @@ export const SettingsView: React.FC = () => {
     }
   };
 
-  const getResolvedLogoUrl = (url: string) => {
-    if (!url) return '';
-    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
-    const base = ((import.meta as any).env?.VITE_API_BASE_URL as string || '/api/v1').replace(/\/api\/v1\/?$/, '');
-    const clean = url.startsWith('/') ? url : `/${url}`;
-    return `${base}${clean}`;
-  };
+  const getResolvedLogoUrl = (url: string) => resolveAdminAssetUrl(url);
 
   useEffect(() => {
     loadSettings();

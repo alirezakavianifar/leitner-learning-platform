@@ -218,6 +218,10 @@ jobs:
           timeout 60 ssh -n -T "$SERVER_USER@$SERVER_IP" \
             "cd /opt/leitner-platform && docker compose -f deployment/docker-compose.yml ps"
 
+          echo ">> Verifying /app/wwwroot/uploads writability inside backend container..."
+          timeout 60 ssh -n -T "$SERVER_USER@$SERVER_IP" \
+            "docker exec leitner-backend-api sh -c 'test -w /app/wwwroot/uploads && test -w /app/wwwroot/uploads/avatars && test -w /app/wwwroot/uploads/covers'"
+
           echo ">> Testing Courses Endpoint..."
           sleep 5
           STATUS_CODE=$(timeout 60 ssh -n -T "$SERVER_USER@$SERVER_IP" "curl -k -s -o /dev/null -w '%{http_code}' https://api.rightlearn.ir/api/v1/courses || echo '000'")
